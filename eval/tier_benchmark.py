@@ -47,6 +47,7 @@ from pathlib import Path
 EVAL_DIR = Path(__file__).resolve().parent
 REPO = EVAL_DIR.parent
 sys.path.insert(0, str(EVAL_DIR))
+from fixtures import sha256_of as sha256_file  # noqa: E402
 
 TIERS = ("fast", "balanced", "best")
 BASELINE = "balanced"
@@ -77,14 +78,6 @@ LIVE_CAPABLE = {"fast": True, "balanced": True, "best": False}
 
 
 # ---------------------------------------------------------------- helpers
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
 
 def write_json(path: Path, value) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

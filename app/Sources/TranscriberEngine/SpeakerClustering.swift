@@ -24,6 +24,8 @@ public struct TurnClusterer: Sendable {
     public var foundingTurnMs: Int
 
     public private(set) var clusters: [Cluster] = []
+    // Retired ids stay in the alias map and cannot be reused.
+    private var nextID = 1
 
     public init(sameSpeakerDistance: Float = 0.7, foundingTurnMs: Int = 2_000) {
         self.sameSpeakerDistance = sameSpeakerDistance
@@ -33,18 +35,21 @@ public struct TurnClusterer: Sendable {
     /// Places one turn. Returns the id of the cluster it joined or founded.
     /// `embedding` must already be unit length; see `normalized`.
     public mutating func assign(_ embedding: [Float], durationMs: Int) -> String {
-        let nearest = clusters.indices.min {
-            Self.cosineDistance(embedding, clusters[$0].centroid)
-                < Self.cosineDistance(embedding, clusters[$1].centroid)
+        // Compute each dot product once. Strict comparison keeps the first
+        // cluster on ties, including turns too short to found a new one.
+        var nearest: (index: Int, distance: Float)?
+        for index in clusters.indices {
+            let distance = Self.cosineDistance(embedding, clusters[index].centroid)
+            if nearest == nil || distance < nearest!.distance { nearest = (index, distance) }
         }
-        if let found = nearest,
-           Self.cosineDistance(embedding, clusters[found].centroid) < sameSpeakerDistance
-               || durationMs < foundingTurnMs {
+        if let (found, distance) = nearest,
+           distance < sameSpeakerDistance || durationMs < foundingTurnMs {
             clusters[found] = Self.absorb(clusters[found], embedding, weightMs: durationMs)
             return clusters[found].id
         }
-        let cluster = Cluster(id: "T\(clusters.count + 1)", centroid: embedding,
+        let cluster = Cluster(id: "T\(nextID)", centroid: embedding,
                               weightMs: durationMs)
+        nextID += 1
         clusters.append(cluster)
         return cluster.id
     }

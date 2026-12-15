@@ -79,7 +79,7 @@ class LocalAgreement:
                 # long tail of overlapping word timings can ratchet the clock
                 # past the end of the audio. Nothing may outlast what was heard.
                 start = min(start, ceiling)
-                end = min(max(end, start), ceiling)
+                end = min(end, ceiling)
             out.append(Token(text=token.text, start_ms=start, end_ms=end))
             floor = end
         return out
@@ -123,20 +123,19 @@ class LocalAgreement:
         if not self._history:
             return []
         newest = self._history[-1]
-        # Skip anything already committed. The retained hypotheses are trimmed
-        # by prefix length, not by time, so a forced commit that only filtered
-        # on `absolute_ms` would re-emit words that were agreed on earlier --
-        # visible as duplicated phrases, and worst exactly when forcing is
-        # frequent.
-        take = [t for t in newest
-                if self.committed_end_ms < t.end_ms <= absolute_ms]
-        if not take:
+        # Only a prefix can be trimmed by count. With jittered end times,
+        # filtering the whole list can commit a later word, drop an earlier
+        # one instead and emit the later word again on flush.
+        consumed = 0
+        while consumed < len(newest) and newest[consumed].end_ms <= absolute_ms:
+            consumed += 1
+        if not consumed:
             return []
+        boundary = self.committed_end_ms
+        take = [t for t in newest[:consumed] if t.end_ms > boundary]
         take = self._monotonic(take)
         self.committed.extend(take)
-        consumed = len([t for t in newest if t.end_ms <= absolute_ms])
-        self._history = [h[consumed:] if len(h) >= consumed else []
-                         for h in self._history]
+        self._history = [h[consumed:] for h in self._history]
         return take
 
     def flush(self) -> list[Token]:
@@ -170,15 +169,17 @@ class LocalAgreement:
         boundary = self.committed_end_ms
         remaining = [t for t in hypothesis if t.end_ms > boundary]
 
-        committed_tail = [_key(t) for t in self.committed[-8:] if _key(t)]
-        while remaining and committed_tail:
-            head = _key(remaining[0])
-            if head and head == committed_tail[-1] and remaining[0].start_ms < boundary:
-                remaining = remaining[1:]
-                committed_tail = committed_tail[:-1]
-            else:
+        skip = 0
+        for token in reversed(self.committed[-8:]):
+            if skip == len(remaining) or remaining[skip].start_ms >= boundary:
                 break
-        return remaining
+            key = _key(token)
+            if not key:
+                continue
+            if key != _key(remaining[skip]):
+                break
+            skip += 1
+        return remaining[skip:] if skip else remaining
 
     @staticmethod
     def _agreed_prefix_length(hypotheses: list[list[Token]]) -> int:

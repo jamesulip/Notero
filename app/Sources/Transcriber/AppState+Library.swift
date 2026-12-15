@@ -196,11 +196,11 @@ extension AppState {
     func delete(_ recording: StoredRecording) {
         let id = recording.id
         Task { await queue.cancel(id) }
-        AudioCache.discard(id, under: Paths.support)
         if case .recording(id) = route { route = nil }
         if player.loadedURL == recording.audioURL { player.unload() }
         do {
             try RecordingStore.delete(recording, in: context)
+            AudioCache.discard(id, under: Paths.support)
         } catch {
             alert = AppAlert(title: "Could not delete", message: error.localizedDescription)
         }

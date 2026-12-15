@@ -38,6 +38,17 @@ public enum Paths {
         recordings.appendingPathComponent(relativeName)
     }
 
+    /// Accept both flat and date-based relative names. A damaged row must
+    /// never remove a directory, or follow a directory link outside the library.
+    static func removeRecording(_ name: String, under root: URL) {
+        guard !name.isEmpty, !name.hasPrefix("/"), !name.utf8.contains(0),
+              !name.split(separator: "/").contains("..") else { return }
+        let url = root.appendingPathComponent(name)
+        guard url.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/")
+        else { return }
+        _ = unlink(url.path) // unlink refuses directories, including the library root
+    }
+
     /// Allocates `YYYY/MM/<uuid>.<ext>` and creates the directory.
     /// Returns the path relative to `recordings`, which is what gets persisted.
     public static func newRecordingName(id: UUID, ext: String, on date: Date = Date()) -> String {

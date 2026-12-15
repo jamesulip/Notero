@@ -126,3 +126,39 @@ def test_repair_fixes_a_header_left_by_a_crash(tmp_path):
     assert repair(path) == 32000
     with wave.open(str(path)) as w:
         assert w.getnframes() == 16000
+
+
+async def test_batch_cleanup_rolls_back_and_never_replaces_a_committed_segment(db):
+    import sqlite3
+
+    await db.create_session("s", "tl", None, None)
+    for i in range(20):
+        await db.add_segment("s", i, i, i + 1, f"raw{i}")
+    await db.set_speaker("s", 0, "A")
+    original = db.get_segments("s")
+    for bad_index in (0, 1, 10, 19):
+        updates = {i: "clean" for i in range(20)}
+        updates[bad_index] = object()  # fails binding after any prior updates
+        with pytest.raises(sqlite3.ProgrammingError):
+            await db.set_clean_texts("s", updates)
+        assert db.get_segments("s") == original
+    await db.set_clean_texts("s", {i: "clean" for i in range(20)})
+    await db.set_clean_texts("s", {i: None for i in range(1, 20, 2)})
+    with pytest.raises(sqlite3.IntegrityError):
+        await db.add_segment("s", 0, 0, 0, "replacement")
+    for i, row in enumerate(db.get_segments("s")):
+        assert row.text == original[i].text
+        assert row.speaker_id == original[i].speaker_id
+        assert row.text_clean == (None if i % 2 else "clean")
+
+
+async def test_archive_is_exclusive_and_agrees_with_exact_pcm_clock(tmp_path):
+    path = tmp_path / "audio.wav"
+    archiver = WavArchiver(path)
+    await archiver.write(b"\1\0" * 16 * 1001)
+    assert archiver.duration_ms == 1001
+    await archiver.close()
+    original = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        WavArchiver(path)
+    assert path.read_bytes() == original

@@ -95,3 +95,27 @@ async def test_unregister_releases_a_waiting_hop():
     sched.unregister("s1")
     assert await asyncio.wait_for(pending, timeout=1) is None
     await sched.stop()
+
+
+async def test_generated_registration_orders_and_bursts_serve_only_the_latest_pending_audio():
+    from itertools import permutations
+
+    for order in permutations("abcd"):
+        adapter = SlowAdapter(delay=0)
+        sched = InferenceScheduler(adapter, max_sessions=4)
+        for sid in order:
+            sched.register(sid)
+        sched.unregister(order[0])
+        sched.register(order[0])
+        pending = []
+        for i in range(3):
+            for sid in reversed(order):
+                pending.append(asyncio.create_task(
+                    sched.submit(sid, f"{sid}{i}".encode(), "tl")
+                ))
+        await asyncio.sleep(0)
+        await sched.start()
+        results = await asyncio.wait_for(asyncio.gather(*pending), timeout=1)
+        assert adapter.seen == [f"{sid}2".encode() for sid in (*order[1:], order[0])]
+        assert results.count(None) == sched.stats.dropped_superseded == 8
+        await asyncio.wait_for(sched.stop(), timeout=1)

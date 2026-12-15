@@ -27,7 +27,11 @@ public enum AudioCache {
     }
 
     public static func discard(_ id: UUID, under support: URL) {
-        try? FileManager.default.removeItem(at: url(for: id, under: support))
+        let mixed = url(for: id, under: support)
+        _ = unlink(mixed.path)
+        for lane in CaptureLane.allCases {
+            _ = unlink(url(besides: mixed, lane: lane).path)
+        }
     }
 
     /// The working copy for one lane of a recording.
@@ -81,7 +85,7 @@ public enum AudioCache {
                 .flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?
                     .pointee.mChannelsPerFrame }
                 .map(Int.init) ?? 1)
-        let wanted = channel.flatMap { $0 < sourceChannels ? $0 : nil }
+        let wanted = channel.flatMap { (0..<sourceChannels).contains($0) ? $0 : nil }
 
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -403,12 +407,8 @@ public struct MappedPCM: @unchecked Sendable {
         let low = max(0, min(range.lowerBound, sampleCount))
         let high = max(low, min(range.upperBound, sampleCount))
         guard high > low else { return [] }
-        return data.withUnsafeBytes { raw -> [Float] in
-            let base = raw.baseAddress!.advanced(by: offset)
-            return (low..<high).map { index in
-                Float(base.loadUnaligned(fromByteOffset: index * 2, as: Int16.self)
-                    .littleEndian) / 32768.0
-            }
+        return data.withUnsafeBytes { raw in
+            PCM.floats(UnsafeRawBufferPointer(rebasing: raw[(offset + 2 * low)..<(offset + 2 * high)]))
         }
     }
 

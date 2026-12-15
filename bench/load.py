@@ -35,8 +35,7 @@ async def one_stream(url: str, audio: bytes, index: int) -> dict:
     frame = int(SAMPLE_RATE * 2 * FRAME_MS / 1000)
 
     async with websockets.connect(url, max_size=None) as ws:
-        await ws.send(json.dumps({"type": "start", "language": "tl",
-                                  "session_id": f"load-{index}"}))
+        await ws.send(json.dumps({"type": "start", "language": "tl"}))
         started = time.monotonic()
         done = asyncio.Event()
 

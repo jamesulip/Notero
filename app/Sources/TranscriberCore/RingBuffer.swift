@@ -40,7 +40,7 @@ public final class RingBuffer {
     private var discardedBytes = 0
 
     public init(contextMs: Int = 15_000, preRollMs: Int = 0) {
-        self.contextMs = contextMs
+        self.contextMs = max(0, contextMs)
         self.preRollMs = max(0, preRollMs)
     }
 
@@ -81,19 +81,18 @@ public final class RingBuffer {
         discard(Swift.min(target, buffer.count))
     }
 
-    /// Drops the first `count` bytes into fresh storage. `Data.removeFirst` only
-    /// moves the start of a slice over the same storage, and the next `append`
-    /// extends that storage, so the dead prefix is never freed: measured, the
-    /// ring grew by the whole PCM rate, 115 MB an hour, without bound.
+    /// removeFirst advances a Data slice. Compact once per capacity so the
+    /// dead prefix stays bounded without copying the entire window every push.
     private func discard(_ count: Int) {
-        guard count > 0 else { return }
-        buffer = Data(buffer.dropFirst(count))
+        buffer.removeFirst(count)
         discardedBytes += count
+        if buffer.startIndex >= capacityBytes { buffer = Data(buffer) }
     }
 
-    /// The current context and its absolute start.
+    /// The current context and its absolute start. Callers index PCM from zero.
     public func window() -> (pcm: Data, startMs: Int) {
-        (buffer, windowStartMs)
+        if buffer.startIndex != 0 { buffer = Data(buffer) }
+        return (buffer, windowStartMs)
     }
 
     public func reset() {

@@ -176,29 +176,43 @@ public enum MemoryProbe {
 /// Word error rate: edit distance over words, normalized by reference length.
 public enum WordErrorRate {
     public static func score(reference: String, hypothesis: String) -> Double {
-        let source = words(reference)
-        let target = words(hypothesis)
-        guard !source.isEmpty else { return target.isEmpty ? 0 : 1 }
-        // An empty hypothesis is every reference word deleted -- and it is a
-        // reachable case, not a degenerate one: a run whose every window was
-        // refused produces exactly this (FINDINGS 9). Without the guard the
-        // 1...0 range below traps, so the CLI would print its "N windows never
-        // decoded" warning and then crash on the next statement.
-        guard !target.isEmpty else { return 1 }
+        score(reference: words(reference), hypothesis: words(hypothesis))
+    }
 
-        // Two rows instead of a full matrix: a 60-minute transcript is tens of
-        // thousands of words and the square would be gigabytes.
-        var previous = Array(0...target.count)
-        var current = [Int](repeating: 0, count: target.count + 1)
-        for i in 1...source.count {
-            current[0] = i
-            for j in 1...target.count {
-                let cost = source[i - 1] == target[j - 1] ? 0 : 1
-                current[j] = Swift.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost)
-            }
-            swap(&previous, &current)
+    static func score(reference: [String], hypothesis: [String]) -> Double {
+        guard !reference.isEmpty else { return hypothesis.isEmpty ? 0 : 1 }
+
+        // Equal trailing words take the minimum-cost diagonal. Reversing both
+        // sequences preserves distance, so equal leading words can go too.
+        // This matters for scoring a few corrections in a long transcript.
+        var source = reference[...], target = hypothesis[...]
+        while !source.isEmpty, source.first == target.first {
+            source.removeFirst()
+            target.removeFirst()
         }
-        return Double(previous[target.count]) / Double(source.count)
+        while !source.isEmpty, source.last == target.last {
+            source.removeLast()
+            target.removeLast()
+        }
+
+        if source.isEmpty || target.isEmpty {
+            return Double(source.count + target.count) / Double(reference.count)
+        }
+        // Compare integer IDs in the quadratic loop, as the evaluator does.
+        var vocabulary = Interner<String>()
+        let ids = target.map { vocabulary.id($0) }
+        var row = Array(0...ids.count)
+        for (i, word) in source.enumerated() {
+            let id = vocabulary.id(word)
+            var diagonal = row[0]
+            row[0] = i + 1
+            for (j, candidate) in ids.enumerated() {
+                let above = row[j + 1]
+                row[j + 1] = id == candidate ? diagonal : min(diagonal, row[j], above) + 1
+                diagonal = above
+            }
+        }
+        return Double(row[target.count]) / Double(reference.count)
     }
 
     /// The tokens the score counts: lower case, no diacritics, letters and

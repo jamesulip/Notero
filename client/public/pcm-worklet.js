@@ -15,65 +15,67 @@ const FRAMES_PER_MESSAGE = 1600; // 100 ms at 16 kHz
 class PCMWorklet extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.ratio = sampleRate / TARGET_RATE;
-    this.readPos = 0;      // fractional read cursor into the pending buffer
-    this.pending = new Float32Array(0);
+    this.phase = this.sum = this.count = 0;
     this.out = new Int16Array(FRAMES_PER_MESSAGE);
-    this.outLen = 0;
-    this.peak = 0;
-    this.muted = false;
-
-    this.port.onmessage = (event) => {
-      if (event.data && event.data.type === 'mute') {
-        // Section 8: mute transmits silence rather than dropping frames, so
-        // timestamps stay pinned to wall-clock and SRT exports don't desync.
-        this.muted = !!event.data.value;
+    this.outLen = this.peak = 0;
+    this.muted = this.stopped = this.mutedBox = false;
+    this.port.onmessage = ({ data }) => {
+      if (data?.type === 'mute') {
+        this.muted = !!data.value;
+      } else if (data?.type === 'flush') {
+        this.stopped = true;
+        if (this.outLen) this.send();
+        this.port.postMessage({ type: 'flushed' });
       }
     };
   }
 
+  send() {
+    const pcm = this.out.slice(0, this.outLen).buffer;
+    this.port.postMessage({ pcm, peak: this.peak }, [pcm]);
+    this.outLen = this.peak = 0;
+  }
+
+  emit(value) {
+    this.peak = Math.max(this.peak, Math.abs(value));
+    // Keep metering during mute, but silence even a partially muted box.
+    const sample = this.muted || this.mutedBox ? 0 : Math.max(-1, Math.min(1, value));
+    this.mutedBox = false;
+    this.out[this.outLen++] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+    if (this.outLen === FRAMES_PER_MESSAGE) this.send();
+  }
+
   process(inputs) {
-    const input = inputs[0];
-    if (!input || input.length === 0) return true;
-    const channel = input[0];
+    if (this.stopped) return false;
+    const channel = inputs[0]?.[0];
     if (!channel) return true;
 
-    // Append this render quantum to whatever the last one left unconsumed.
-    const merged = new Float32Array(this.pending.length + channel.length);
-    merged.set(this.pending, 0);
-    merged.set(channel, this.pending.length);
-
-    let pos = this.readPos;
-    while (pos + this.ratio <= merged.length) {
-      const start = Math.floor(pos);
-      const end = Math.min(Math.floor(pos + this.ratio), merged.length);
-      let sum = 0;
-      let count = 0;
-      for (let i = start; i < end; i++) {
-        sum += merged[i];
-        count++;
+    // Integer phase keeps the output length independent of callback sizes.
+    // Box k ends at floor(k * sampleRate / TARGET_RATE). If a boundary
+    // falls inside this sample, the sample belongs to the next box.
+    for (let i = 0; i < channel.length; ++i) {
+      const x = channel[i];
+      this.phase += TARGET_RATE;
+      if (sampleRate <= TARGET_RATE) {
+        while (this.phase >= sampleRate) {
+          this.emit(x);
+          this.phase -= sampleRate;
+        }
+      } else {
+        if (this.phase > sampleRate) {
+          this.emit(this.sum / this.count);
+          this.phase -= sampleRate;
+          this.sum = this.count = 0;
+        }
+        this.mutedBox ||= this.muted;
+        this.sum += x;
+        this.count++;
+        if (this.phase === sampleRate) {
+          this.emit(this.sum / this.count);
+          this.phase = this.sum = this.count = 0;
+        }
       }
-      let sample = count > 0 ? sum / count : 0;
-      if (sample > this.peak) this.peak = sample;
-      else if (-sample > this.peak) this.peak = -sample;
-      if (this.muted) sample = 0;
-
-      const clamped = Math.max(-1, Math.min(1, sample));
-      this.out[this.outLen++] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
-
-      if (this.outLen === FRAMES_PER_MESSAGE) {
-        const copy = this.out.slice(0);
-        this.port.postMessage({ pcm: copy.buffer, peak: this.peak }, [copy.buffer]);
-        this.outLen = 0;
-        this.peak = 0;
-      }
-      pos += this.ratio;
     }
-
-    // Keep the tail we haven't consumed, and carry the fractional offset.
-    const consumed = Math.floor(pos);
-    this.pending = merged.slice(consumed);
-    this.readPos = pos - consumed;
     return true;
   }
 }

@@ -59,6 +59,27 @@ final class SearchReaderTests: XCTestCase {
         XCTAssertEqual(read.map(\.snippet), direct.map(\.snippet))
     }
 
+    // d517cd0: moving search to its own context must preserve order and
+    // timestamps. A limit selects a prefix across recordings and scopes.
+    func testEveryLimitReturnsTheSamePrefixAcrossRecordings() throws {
+        let context = container.mainContext
+        let older = try seed(title: "Budget review", rows: 5, in: context)
+        let newer = try seed(title: "Budget trip", rows: 8, in: context)
+        newer.createdAt = older.createdAt.addingTimeInterval(1)
+        newer.summary = "Budget discussion"
+        RecordingStore.reindex(newer)
+        try context.save()
+        let all = try SearchService.search("budget", in: context)
+        XCTAssertEqual(all.count, 16)
+        for limit in -1...(all.count + 1) {
+            let hits = try SearchService.search("budget", in: context, limit: limit)
+            let expected = all.prefix(max(0, limit))
+            XCTAssertEqual(hits.map(\.id), expected.map(\.id))
+            XCTAssertEqual(hits.map(\.snippet), expected.map(\.snippet))
+            XCTAssertEqual(hits.map(\.atMs), expected.map(\.atMs))
+        }
+    }
+
     func testAFreshReaderSeesAnEditThatWasJustSaved() async throws {
         let context = container.mainContext
         let recording = try seed(title: "Weekly", rows: 3, in: context)

@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import TranscriberCore
 
@@ -14,21 +15,20 @@ public enum WaveformAnalyzer {
     public static func envelope(of source: any PCMSource,
                                 buckets: Int = defaultBuckets) -> [Float] {
         guard source.sampleCount > 0, buckets > 0 else { return [] }
-        let perBucket = max(1, source.sampleCount / buckets)
+        // Spread the remainder across buckets. Truncating every bucket to
+        // count / buckets dropped the entire tail of short recordings.
+        let count = min(buckets, source.sampleCount)
+        let (size, extra) = source.sampleCount.quotientAndRemainder(dividingBy: count)
         var out: [Float] = []
-        out.reserveCapacity(buckets)
-
-        var cursor = 0
-        while cursor < source.sampleCount, out.count < buckets {
-            let end = min(cursor + perBucket, source.sampleCount)
-            // Read in windows so a mapped two-hour file never materializes.
+        out.reserveCapacity(count)
+        // Accumulate the fractional part so each endpoint is floor(i * N / count).
+        var cursor = 0, remainder = 0
+        for _ in 0..<count {
+            remainder += extra
+            let end = cursor + size + (remainder >= count ? 1 : 0)
+            if remainder >= count { remainder -= count }
             let slice = source.floats(cursor..<end)
-            var peak: Float = 0
-            for sample in slice {
-                let magnitude = abs(sample)
-                if magnitude > peak { peak = magnitude }
-            }
-            out.append(peak)
+            out.append(slice.isEmpty ? 0 : vDSP.maximumMagnitude(slice))
             cursor = end
         }
 
@@ -47,6 +47,7 @@ public enum WaveformAnalyzer {
     /// window rather than sized to any particular one.
     public static func appending(_ peak: Float, to envelope: [Float],
                                  limit: Int = 600) -> [Float] {
+        guard limit > 0 else { return [] }
         var out = envelope
         out.append(min(1, max(0, peak)))
         if out.count > limit { out.removeFirst(out.count - limit) }

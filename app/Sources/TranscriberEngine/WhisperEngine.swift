@@ -388,28 +388,3 @@ public actor WhisperEngine: SpeechRecognizing {
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
-
-// MARK: - Sample conversion
-
-public enum PCM {
-    /// Int16 little-endian bytes to normalized floats.
-    public static func floats(from pcm: Data) -> [Float] {
-        let count = pcm.count / 2
-        guard count > 0 else { return [] }
-        return pcm.withUnsafeBytes { raw -> [Float] in
-            let source = raw.bindMemory(to: Int16.self)
-            return (0..<count).map { Float(Int16(littleEndian: source[$0])) / 32768.0 }
-        }
-    }
-
-    /// Normalized floats to Int16 little-endian bytes.
-    public static func data(from samples: [Float]) -> Data {
-        var out = Data(capacity: samples.count * 2)
-        for sample in samples {
-            let clamped = max(-1, min(1, sample))
-            var value = Int16(clamped * 32767).littleEndian
-            withUnsafeBytes(of: &value) { out.append(contentsOf: $0) }
-        }
-        return out
-    }
-}

@@ -59,8 +59,12 @@ jobs:
       - name: Build
         run: swift build
 
+      - name: Check CLI input failures
+        run: python3 scripts/check-cli.py
+
       - name: Test
-        run: swift test 2>&1 | tee test.log | grep -E "error:|failed|Executed|Test run with" || true
+        shell: bash
+        run: swift test 2>&1 | tee test.log
 
       - name: Check result
         run: |
@@ -74,8 +78,8 @@ jobs:
           fi
           # Require positive evidence from both runners, so a crash that
           # produces no summary cannot pass as "nothing failed".
-          grep -qE "Executed [0-9]+ tests" test.log || { echo "no XCTest tests ran"; exit 1; }
-          grep -qE "Test run with [0-9]+ tests.* passed" test.log || { echo "no swift-testing tests ran"; exit 1; }
+          grep -qE "Executed [1-9][0-9]* tests" test.log || { echo "no XCTest tests ran"; exit 1; }
+          grep -qE "Test run with [1-9][0-9]* tests.* passed" test.log || { echo "no swift-testing tests ran"; exit 1; }
 
       - name: Assemble bundle (release)
         run: ./build-app.sh release

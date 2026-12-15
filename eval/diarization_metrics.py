@@ -71,113 +71,15 @@ class Rules:
         return asdict(self)
 
 
-def optimal_mapping(co: list[list[int]]) -> dict[int, int | None]:
-    """One-to-one reference -> hypothesis mapping that maximises total shared frames.
-
-    Exact dynamic programme over subsets of reference speakers (2^R states), so it
-    gives the same total as `der._best_mapping`'s exhaustive search, fast enough
-    for a hypothesis with dozens of speakers. Ties go to the lower hypothesis index.
-    """
-    n_ref = len(co)
-    if n_ref == 0:
-        return {}
-    if n_ref > 16:
-        raise ValueError("more than 16 reference speakers")
-    n_hyp = len(co[0]) if co else 0
-    size = 1 << n_ref
-    # best[mask] after processing hypotheses 0..j-1; choice tracks assignments.
-    best = [-1] * size
-    best[0] = 0
-    choices: list[list[int]] = []   # per hyp: for each mask, the ref chosen (-1 none) to reach it
-    for h in range(n_hyp):
-        nxt = best[:]
-        pick = [-1] * size
-        for mask in range(size):
-            if best[mask] < 0:
-                continue
-            for r in range(n_ref):
-                if mask >> r & 1:
-                    continue
-                target = mask | (1 << r)
-                value = best[mask] + co[r][h]
-                if value > nxt[target]:
-                    nxt[target] = value
-                    pick[target] = r
-        choices.append(pick)
-        best = nxt
-    # Recover: the best final mask, walking hypotheses backwards.
-    mask = max(range(size), key=lambda m: (best[m], -bin(m).count("1")))
-    mapping: dict[int, int | None] = {r: None for r in range(n_ref)}
-    for h in range(n_hyp - 1, -1, -1):
-        r = choices[h][mask]
-        if r >= 0:
-            mapping[r] = h
-            mask &= ~(1 << r)
-    return mapping
-
-
-def _popcount(mask: int) -> int:
-    return bin(mask).count("1")
+optimal_mapping = der.optimal_mapping
 
 
 def evaluate(ref: list[Segment], hyp: list[Segment], rules: Rules = Rules()) -> dict:
     """All metrics for one file. Times are seconds; shares are fractions."""
-    ref_ids, hyp_ids = der._speakers(ref), der._speakers(hyp)
-    ref_index = {s: i for i, s in enumerate(ref_ids)}
-    hyp_index = {s: i for i, s in enumerate(hyp_ids)}
-    horizon = max([s.end for s in ref] + [s.end for s in hyp] + [0.0])
-    n = int(horizon / rules.frame) + 1
     f = rules.frame
-
-    ref_mask = der._labels(ref, f, n, ref_index)
-    hyp_mask = der._labels(hyp, f, n, hyp_index)
-    keep = der._scored_frames(ref, n, f, rules.collar)
-    if rules.skip_overlap:
-        keep = [k and _popcount(m) <= 1 for k, m in zip(keep, ref_mask)]
-
+    ref_ids, hyp_ids, co, ref_time, mapping, parts, ov_ref, hyp_ov, ov_hit = der._statistics(
+        ref, hyp, f, rules.collar, rules.skip_overlap)
     R, H = len(ref_ids), len(hyp_ids)
-    co = [[0] * H for _ in range(R)]
-    ref_time = [0] * R
-    bits: dict[int, list[int]] = {}
-
-    def members(mask: int) -> list[int]:
-        got = bits.get(mask)
-        if got is None:
-            got = bits[mask] = [i for i in range(mask.bit_length()) if mask >> i & 1]
-        return got
-
-    for i in range(n):
-        if not keep[i]:
-            continue
-        rm, hm = ref_mask[i], hyp_mask[i]
-        for r in members(rm):
-            ref_time[r] += 1
-            for h in members(hm):
-                co[r][h] += 1
-
-    mapping = optimal_mapping(co)
-    mapped = {r: h for r, h in mapping.items() if h is not None}
-
-    # name -> [ref speech, missed, false alarm, confusion] in frames
-    parts = {"all": [0, 0, 0, 0], "single": [0, 0, 0, 0], "overlap": [0, 0, 0, 0]}
-    ov_ref = ov_hit = hyp_ov = hyp_ov_hit = 0
-    for i in range(n):
-        if not keep[i]:
-            continue
-        rm, hm = ref_mask[i], hyp_mask[i]
-        n_ref, n_hyp = _popcount(rm), _popcount(hm)
-        correct = sum(1 for r, h in mapped.items() if rm >> r & 1 and hm >> h & 1)
-        row = (n_ref, max(0, n_ref - n_hyp), max(0, n_hyp - n_ref), min(n_ref, n_hyp) - correct)
-        region = "overlap" if n_ref >= 2 else "single"
-        for name in ("all", region):
-            for k in range(4):
-                parts[name][k] += row[k]
-        if n_ref >= 2:
-            ov_ref += 1
-            ov_hit += n_hyp >= 2
-        if n_hyp >= 2:
-            hyp_ov += 1
-            hyp_ov_hit += n_ref >= 2
 
     def summary(p: list[int]) -> dict:
         total = p[0]
@@ -220,7 +122,7 @@ def evaluate(ref: list[Segment], hyp: list[Segment], rules: Rules = Rules()) -> 
             **summary(parts["overlap"]),
             "share_of_speech": _ratio(parts["overlap"][0], parts["all"][0]),
             "detection_recall": _ratio(ov_hit, ov_ref),
-            "detection_precision": _ratio(hyp_ov_hit, hyp_ov),
+            "detection_precision": _ratio(ov_hit, hyp_ov),
             "hyp_overlap_s": round(hyp_ov * f, 3),
         },
         "speakers": {
@@ -233,7 +135,7 @@ def evaluate(ref: list[Segment], hyp: list[Segment], rules: Rules = Rules()) -> 
         "merged_ref_speakers": sum(len(m["ref"]) for m in merges),
         "pieces": pieces,
         "fragmented_ref_speakers": fragmented,
-        "mapping": {ref_ids[r]: (hyp_ids[h] if h is not None else None) for r, h in mapping.items()},
+        "mapping": mapping,
     }
 
 

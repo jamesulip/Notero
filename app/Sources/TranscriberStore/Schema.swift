@@ -173,15 +173,9 @@ public final class StoredTranscript {
     /// SQLite. The relationship is the fallback for a row that has no context
     /// yet, which only a test constructs.
     public var orderedSegments: [StoredSegment] {
-        if let context = modelContext {
-            let id = self.id
-            let descriptor = FetchDescriptor<StoredSegment>(
-                predicate: #Predicate { $0.transcript?.id == id },
-                sortBy: [SortDescriptor(\.startMs)]
-            )
-            if let rows = try? context.fetch(descriptor) {
-                return rows.filter { !$0.isDeleted }
-            }
+        if let context = modelContext,
+           let rows = try? TranscriptReader.segmentRows(ofTranscript: id, in: context) {
+            return rows.filter { !$0.isDeleted }
         }
         return (segments ?? []).filter { !$0.isDeleted }.sorted { $0.startMs < $1.startMs }
     }

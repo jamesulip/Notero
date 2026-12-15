@@ -33,43 +33,26 @@ public enum LaneTranscript {
     /// room segment that is an echo of the call is dropped first; see
     /// `isEcho`.
     public static func merge(_ lanes: [Lane]) -> (segments: [Segment], roster: [SpeakerLabel]) {
-        var tagged: [(order: Int, segment: Segment)] = []
+        var merged: [Segment] = []
         var speech: [CaptureLane: Int] = [:]
-        let remote = lanes.first { $0.lane == .remote }?.segments ?? []
+        let remote = OverlapIndex(lanes.first { $0.lane == .remote }?.segments ?? [])
 
-        for (order, lane) in lanes.enumerated() {
+        for lane in lanes {
             for segment in lane.segments {
-                if lane.lane == .room, isEcho(segment, of: remote) { continue }
+                if lane.lane == .room, isEcho(segment, candidates: remote.candidates) { continue }
                 var copy = segment
                 // Only when the lane has something to say. A segment that
                 // already carries a diarized speaker from within its own lane
                 // keeps it, so "Room 2" survives this step.
                 if copy.speakerId == nil { copy.speakerId = lane.lane.rawValue }
-                tagged.append((order, copy))
+                merged.append(copy)
                 speech[lane.lane, default: 0] += segment.durationMs
             }
         }
 
-        let ordered = tagged
-            .enumerated()
-            .sorted { left, right in
-                if left.element.segment.startMs != right.element.segment.startMs {
-                    return left.element.segment.startMs < right.element.segment.startMs
-                }
-                if left.element.order != right.element.order {
-                    return left.element.order < right.element.order
-                }
-                return left.offset < right.offset
-            }
-            .map(\.element.segment)
-
-        var indexed: [Segment] = []
-        indexed.reserveCapacity(ordered.count)
-        for (index, segment) in ordered.enumerated() {
-            var copy = segment
-            copy.index = index
-            indexed.append(copy)
-        }
+        // Swift's stable sort preserves both lane order and input order on ties.
+        merged.sort { $0.startMs < $1.startMs }
+        for i in merged.indices { merged[i].index = i }
 
         let roster = lanes.compactMap { lane -> SpeakerLabel? in
             guard let ms = speech[lane.lane], ms > 0 else { return nil }
@@ -77,7 +60,7 @@ public enum LaneTranscript {
                                 displayName: lane.lane.speakerLabel,
                                 speechMs: ms)
         }
-        return (indexed, roster)
+        return (merged, roster)
     }
 
     // MARK: - Echo
@@ -111,12 +94,18 @@ public enum LaneTranscript {
     /// room who repeats the caller word for word in the same second is the
     /// cost, and is rarer than a room with speakers.
     public static func isEcho(_ segment: Segment, of remote: [Segment]) -> Bool {
+        isEcho(segment) { _, _ in remote[...] }
+    }
+
+    private static func isEcho(_ segment: Segment, candidates: (Int, Int) -> ArraySlice<Segment>) -> Bool {
+        let start = max(Int.min + echoToleranceMs, segment.startMs) - echoToleranceMs
+        let end = min(Int.max - echoToleranceMs, segment.endMs) + echoToleranceMs
+        let remote = candidates(start, end)
+        guard !remote.isEmpty else { return false }
         let own = words(of: segment.text)
         guard !own.isEmpty else { return false }
         var heard: [String: Int] = [:]
-        for candidate in remote
-        where candidate.startMs - echoToleranceMs <= segment.endMs
-            && segment.startMs <= candidate.endMs + echoToleranceMs {
+        for candidate in remote where candidate.startMs <= end && start <= candidate.endMs {
             for word in words(of: candidate.text) { heard[word, default: 0] += 1 }
         }
         guard !heard.isEmpty else { return false }

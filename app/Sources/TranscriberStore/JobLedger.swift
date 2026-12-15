@@ -71,13 +71,7 @@ public final class JobLedger {
     /// Runs one write that returns nothing. True when it worked.
     public func succeeded(_ kind: Kind, for id: UUID,
                           _ body: () async throws -> Void) async -> Bool {
-        do {
-            try await body()
-            return true
-        } catch {
-            record(kind, error, for: id)
-            return false
-        }
+        await attempt(kind, for: id, body) != nil
     }
 
     public func failed(_ kind: Kind, for id: UUID) -> Bool {
@@ -122,7 +116,7 @@ public final class JobLedger {
                          + "(\(status.lastReason)). If this recording looks stuck, "
                          + "restart the app.")
         }
-        if let partial = entries[id]?[.partialRows], stage != .completed {
+        if let partial = entries[id]?[.partialRows], stage != .completed || transcript != nil {
             notes.append("\(Self.batches(partial.count)) of the text decoded before "
                          + "this stopped could not be saved (\(partial.lastReason)), so the "
                          + "transcript is shorter than what was decoded.")

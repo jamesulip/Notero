@@ -83,9 +83,10 @@ from typing import Sequence
 
 EVAL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EVAL_DIR))
+from fixtures import sha256_of as sha256_file  # noqa: E402
 
 import langscore  # noqa: E402
-from score import levenshtein, normalize  # noqa: E402
+from score import edit_distance, levenshtein, normalize  # noqa: E402
 
 #: The shared first-come lock for anything measured. Overridable so a test can use a stand-in
 #: and never touch the real queue.
@@ -383,61 +384,7 @@ def trim_to_onset(samples: array.array, rate: int = SAMPLE_RATE) -> array.array:
 # Scoring (pure)
 # --------------------------------------------------------------------------
 
-def edit_distance(a: Sequence, b: Sequence) -> int:
-    """Exact Levenshtein distance. Banded, widening the band until the result
-    is provably exact: a path of cost c never leaves the diagonal band of width
-    c, so a result no larger than the band is the true distance. Fast when the
-    sequences are close, which a transcript against its reference is."""
-    n, m = len(a), len(b)
-    if n == 0:
-        return m
-    if m == 0:
-        return n
-    band = max(32, abs(n - m), max(n, m) // 8)
-    while True:
-        if band >= max(n, m):
-            band = max(n, m)
-        d = _banded(a, b, band)
-        if d <= band:
-            return d
-        band *= 2
-
-
-def _banded(a: Sequence, b: Sequence, band: int) -> int:
-    n, m = len(a), len(b)
-    inf = n + m + 1
-    prev = [inf] * (m + 2)
-    cur = [inf] * (m + 2)
-    for j in range(min(m, band) + 1):
-        prev[j] = j
-    for i in range(1, n + 1):
-        lo = max(0, i - band)
-        hi = min(m, i + band)
-        if lo > 0:
-            cur[lo - 1] = inf
-        if lo == 0:
-            cur[0] = i
-            start = 1
-        else:
-            start = lo
-        ai = a[i - 1]
-        for j in range(start, hi + 1):
-            best = prev[j - 1] + (0 if ai == b[j - 1] else 1)
-            up = prev[j] + 1
-            left = cur[j - 1] + 1
-            if up < best:
-                best = up
-            if left < best:
-                best = left
-            cur[j] = best
-        if hi + 1 <= m:
-            cur[hi + 1] = inf
-        prev, cur = cur, prev
-    return prev[m]
-
-
-#: Above this many reference characters the character edit distance is skipped:
-#: it is quadratic in pure Python and a long meeting would take minutes per file.
+#: Keep the historical CER cutoff so reports use the same set of utterances.
 #: The row says so (`cer_skipped`) and pooled CER counts only the rows that have one.
 CER_MAX_CHARS = 20_000
 
@@ -694,14 +641,6 @@ def run_decode(*, binary: Path, extra: list[str], audio: Path, out_prefix: Path,
 # --------------------------------------------------------------------------
 # Subcommands
 # --------------------------------------------------------------------------
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
 
 def command_fetch(args: argparse.Namespace) -> int:
     """Download the TSV and the audio tarball, verify the tarball against the

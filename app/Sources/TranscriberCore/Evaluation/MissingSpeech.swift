@@ -125,13 +125,8 @@ public enum MissingSpeech {
     private static func coveredMs(_ start: Int, _ end: Int, _ intervals: [(start: Int, end: Int)]) -> Int {
         // Binary search to the first interval that ends after `start`; a long
         // meeting has thousands of words and hundreds of regions.
-        var lo = 0, hi = intervals.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if intervals[mid].end <= start { lo = mid + 1 } else { hi = mid }
-        }
+        var k = intervals.partitionPoint { $0.end > start }
         var total = 0
-        var k = lo
         while k < intervals.count, intervals[k].start < end {
             total += min(end, intervals[k].end) - max(start, intervals[k].start)
             k += 1

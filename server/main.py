@@ -16,7 +16,9 @@ import logging
 import os
 import re
 import uuid
+from bisect import bisect_right
 from contextlib import asynccontextmanager
+from operator import itemgetter
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -112,7 +114,6 @@ class Pipeline:
         self.commit = LocalAgreement(agreement=agreement)
         self.archiver = archiver
         self.segments: list[dict] = []      # emitted finals, for replay on resume
-        self._inflight = False
         self._last_partial = ""
         self._tasks: set[asyncio.Task] = set()
 
@@ -128,7 +129,7 @@ class Pipeline:
             return
         self.session.mark_hop()
 
-        if self._inflight:
+        if self._tasks:
             self.session.stats.dropped_hops += 1
             return
 
@@ -139,13 +140,11 @@ class Pipeline:
         # Off the receive path: awaiting inference here would stall the socket
         # read loop and audio would queue in the transport instead of being
         # dropped, so latency would grow without bound.
-        self._inflight = True
         task = asyncio.create_task(self._hop())
         task.add_done_callback(self._hop_finished)
         self._tasks.add(task)
 
     def _hop_finished(self, task: asyncio.Task) -> None:
-        self._inflight = False
         self._tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
             log.error("hop failed", exc_info=task.exception())
@@ -254,7 +253,10 @@ class Pipeline:
 
     async def replay(self, after_id: int) -> None:
         """Resends finals the client may have missed while disconnected."""
-        missed = [s for s in self.segments if s["id"] > after_id]
+        # IDs strictly increase. Snapshot the missing suffix before awaiting
+        # a send, since a hop in flight can append to the list during replay.
+        first = bisect_right(self.segments, after_id, key=itemgetter("id"))
+        missed = self.segments[first:]
         for segment in missed:
             await self.send({"type": "final", "segment": segment})
         log.info("session %s resumed: replayed %d segments after id %d",
@@ -302,7 +304,6 @@ class Pipeline:
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     pipeline: Pipeline | None = None
-    session_id: str | None = None
 
     async def send(payload: dict) -> None:
         await ws.send_text(json.dumps(payload))
@@ -321,7 +322,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                                 "message": "control frame was not JSON"})
                     continue
 
-                kind = control.get("type")
+                kind = control.get("type") if isinstance(control, dict) else None
                 if kind == "start":
                     if pipeline is not None:
                         # Silently replacing the session would orphan the old
@@ -343,6 +344,19 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     existing = registry.get(requested) if requested else None
 
                     if existing is not None:
+                        if existing.detached_at is None:
+                            await send({"type": "error", "code": "session_busy",
+                                        "message": "session is already connected"})
+                            continue
+                        cursor = control.get("last_segment_id")
+                        try:
+                            if cursor is not None and type(cursor) not in (str, int):
+                                raise ValueError
+                            after_id = int(cursor or 0)
+                        except ValueError:
+                            await send({"type": "error", "code": "bad_last_segment_id",
+                                        "message": "last_segment_id must be an integer"})
+                            continue
                         # Section 8: resume, and replay the segment tail the
                         # client may have missed. It dedupes by id.
                         pipeline = existing.pipeline
@@ -350,7 +364,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                         pipeline.send = send
                         registry.attach(session_id)
                         await send({"type": "status", "state": "listening"})
-                        await pipeline.replay(int(control.get("last_segment_id") or 0))
+                        await pipeline.replay(after_id)
                         continue
 
                     if _model_switch.locked():
@@ -359,32 +373,47 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                                                " retry shortly"})
                         continue
 
+                    requested_language = control.get("language")
+                    if requested_language in (None, ""):
+                        requested_language = DEFAULT_LANGUAGE
+                    if (not isinstance(requested_language, str)
+                            or requested_language not in LANGUAGES_BY_CODE):
+                        await send({"type": "error", "code": "unknown_language",
+                                    "message": f"unsupported language "
+                                               f"{requested_language!r}"})
+                        continue
+                    prompt = control.get("prompt")
+                    if prompt is not None and not isinstance(prompt, str):
+                        await send({"type": "error", "code": "bad_prompt",
+                                    "message": "prompt must be text"})
+                        continue
                     session_id = requested or uuid.uuid4().hex[:12]
+                    session = Session(session_id, requested_language, prompt)
+                    audio_path = AUDIO_DIR / f"{session_id}.wav"
+                    assert scheduler is not None
                     try:
-                        assert scheduler is not None
                         scheduler.register(session_id)
                     except SessionLimitReached as exc:
                         await send({"type": "error", "code": "at_capacity",
                                     "message": str(exc)})
-                        session_id = None
                         continue
-
-                    requested_language = control.get("language") or DEFAULT_LANGUAGE
-                    if requested_language not in LANGUAGES_BY_CODE:
-                        await send({"type": "error", "code": "unknown_language",
-                                    "message": f"unsupported language "
-                                               f"{requested_language!r}"})
+                    try:
+                        # A stopped or expired session cannot resume. Check
+                        # the DB even if its WAV went missing. Exclusive file
+                        # creation also protects orphaned crash recordings.
+                        if store is not None and store.get_session(session_id):
+                            raise FileExistsError
+                        pending = Pipeline(session, send)
+                        pending.archiver = WavArchiver(audio_path)
+                    except FileExistsError:
                         scheduler.unregister(session_id)
-                        session_id = None
+                        await send({"type": "error", "code": "session_exists",
+                                    "message": "session ended; start with a new id"})
                         continue
-                    session = Session(
-                        session_id=session_id,
-                        language=requested_language,
-                        prompt=control.get("prompt"),
-                    )
-                    audio_path = AUDIO_DIR / f"{session_id}.wav"
-                    pipeline = Pipeline(session, send,
-                                        archiver=WavArchiver(audio_path))
+                    except Exception:
+                        scheduler.unregister(session_id)
+                        raise
+                    pipeline = pending
                     registry.put(session_id, pipeline)
                     if store is not None:
                         await store.create_session(session_id, session.language,
@@ -400,7 +429,6 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                         _log_summary(pipeline)
                         registry.drop(pipeline.session.session_id)
                         pipeline = None
-                        session_id = None
                     await send({"type": "status", "state": "idle"})
                 else:
                     await send({"type": "error", "code": "unknown_control",
@@ -420,7 +448,8 @@ async def websocket_endpoint(ws: WebSocket) -> None:
         pass
     finally:
         # Keep the session alive for the grace period so a reconnect can resume.
-        if session_id is not None:
+        if pipeline is not None:
+            session_id = pipeline.session.session_id
             registry.detach(session_id)
             log.info("session %s detached; resumable for %.0fs",
                      session_id, registry.grace_seconds)
@@ -576,10 +605,8 @@ async def run_cleanup(session_id: str, vocabulary: str | None = None) -> dict:
     updates, stats = await asyncio.to_thread(
         cleanup_engine.clean_segments, segments, vocabulary
     )
-    cleared = 0
-    for segment_id, text in updates.items():
-        await db.set_clean_text(session_id, segment_id, text)
-        cleared += text is None
+    await db.set_clean_texts(session_id, updates)
+    cleared = sum(text is None for text in updates.values())
 
     return {
         "attempted": stats.attempted,
@@ -594,6 +621,8 @@ async def run_cleanup(session_id: str, vocabulary: str | None = None) -> dict:
 
 @app.delete("/sessions/{session_id}")
 async def delete_session(session_id: str) -> dict:
+    if registry.get(session_id) is not None:
+        raise HTTPException(409, "stop the live session before deleting it")
     audio_path = await _require_store().delete_session(session_id)
     removed_audio = False
     if audio_path:
@@ -610,6 +639,8 @@ async def apply_retention(days: int = Query(30, ge=1)) -> dict:
     db = _require_store()
     removed = []
     for row in db.sessions_older_than(days):
+        if registry.get(row["id"]) is not None:
+            continue
         await delete_session(row["id"])
         removed.append(row["id"])
     return {"days": days, "removed": removed}

@@ -13,14 +13,15 @@ from dataclasses import dataclass, field
 
 SAMPLE_RATE = 16_000
 BYTES_PER_SAMPLE = 2
+BYTES_PER_MS = SAMPLE_RATE * BYTES_PER_SAMPLE // 1000
 
 
 def ms_to_bytes(ms: int) -> int:
-    return int(SAMPLE_RATE * BYTES_PER_SAMPLE * ms / 1000)
+    return ms * BYTES_PER_MS
 
 
 def bytes_to_ms(n: int) -> int:
-    return int(n / (SAMPLE_RATE * BYTES_PER_SAMPLE) * 1000)
+    return n // BYTES_PER_MS
 
 
 class RingBuffer:
@@ -124,20 +125,20 @@ class Session:
     ring: RingBuffer = field(init=False)
     stats: Stats = field(default_factory=Stats)
     next_segment_id: int = 0
-    _ms_since_hop: int = 0
+    _bytes_since_hop: int = 0
 
     def __post_init__(self) -> None:
         self.ring = RingBuffer(self.context_ms)
 
     def push_audio(self, pcm: bytes) -> None:
         self.ring.push(pcm)
-        self._ms_since_hop += bytes_to_ms(len(pcm))
+        self._bytes_since_hop += len(pcm)
 
     def due_for_hop(self) -> bool:
-        return self._ms_since_hop >= self.hop_ms
+        return self._bytes_since_hop >= ms_to_bytes(self.hop_ms)
 
     def mark_hop(self) -> None:
-        self._ms_since_hop = 0
+        self._bytes_since_hop = 0
 
     def allocate_segment_id(self) -> int:
         self.next_segment_id += 1

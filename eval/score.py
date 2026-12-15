@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
 
 EVAL_DIR = Path(__file__).resolve().parent
@@ -42,30 +45,96 @@ def normalize(text: str) -> list[str]:
     return text.split()
 
 
+def _masks(tokens):
+    """One bit per position, built lazily to bound space for large vocabularies."""
+    positions = defaultdict(list)
+    for i, token in enumerate(tokens):
+        positions[token].append(i)
+
+    @lru_cache(maxsize=1024)
+    def mask(token):
+        bits = 0
+        for j in positions.get(token, ()):
+            bits |= 1 << j
+        return bits
+
+    return mask
+
+
+def _advance(positive, negative, matches):
+    """Myers' bit-vector recurrence, with bit j representing column j+1.
+
+    Horizontal differences between neighbouring edit costs are -1, 0 or +1.
+    The two masks record +1 and -1. Addition carries through runs of +1,
+    propagating the effect of a match without visiting individual cells.
+    """
+    same = (((matches & positive) + positive) ^ positive) | matches
+    down = negative | ~(same | positive)
+    up = positive & same
+    # Column zero increases by one for each reference token.
+    shifted = (down << 1) | 1
+    different = matches | negative
+    positive = (up << 1) | ~(different | shifted)
+    negative = shifted & different
+    # A move is optimal exactly when its predecessor costs one less.
+    return positive, negative, (~(same | different), down, positive)  # sub, del, ins
+
+
+def edit_distance(a: Sequence, b: Sequence) -> int:
+    """Exact distance with no trace storage, for character scoring."""
+    if len(a) < len(b):
+        a, b = b, a
+    mask = _masks(b)
+    pos, neg = -1, 0
+    for token in a:
+        pos, neg, _ = _advance(pos, neg, mask(token))
+    columns = (1 << len(b)) - 1
+    return len(a) + (pos & columns).bit_count() - (neg & columns).bit_count()
+
+
+def align(ref: Sequence[str], hyp: Sequence[str], *, match="eq",
+          order=("sub", "del", "ins")) -> list[tuple[str, int | None, int | None]]:
+    """Return an exact minimum-edit path, preserving the caller's tie order."""
+    i, j = len(ref), len(hyp)
+    mask = _masks(hyp)
+    # Checkpoint long transcripts. Recompute one block at a time on the
+    # return journey instead of retaining the entire edit grid.
+    block = max(256, math.isqrt(i))
+    pos, neg = -1, 0
+    checkpoints = [(pos, neg)]
+    for end in range(block, i, block):
+        for k in range(end - block, end):
+            pos, neg, _ = _advance(pos, neg, mask(ref[k]))
+        checkpoints.append((pos, neg))
+
+    priority = [(op, ("sub", "del", "ins").index(op)) for op in order]
+    ops = []
+    while i and j:
+        pos, neg = checkpoints.pop()
+        start = len(checkpoints) * block
+        rows = []
+        for k in range(start, i):
+            pos, neg, moves = _advance(pos, neg, mask(ref[k]))
+            rows.append(moves)
+        while i > start and j:
+            op = match
+            if ref[i - 1] != hyp[j - 1]:
+                moves = rows[i - start - 1]
+                bit = 1 << (j - 1)
+                op = next(name for name, index in priority if moves[index] & bit)
+            i -= op != "ins"
+            j -= op != "del"
+            ops.append((op, None if op == "ins" else i, None if op == "del" else j))
+    ops.extend(("del", k, None) for k in reversed(range(i)))
+    ops.extend(("ins", None, k) for k in reversed(range(j)))
+    ops.reverse()
+    return ops
+
+
 def levenshtein(ref: list[str], hyp: list[str]) -> tuple[int, int, int]:
-    """Returns (substitutions, deletions, insertions) via edit-distance backtrace."""
-    n, m = len(ref), len(hyp)
-    # cost grid with operation counts carried alongside
-    prev = [(j, 0, 0, j) for j in range(m + 1)]  # (dist, sub, del, ins)
-    for i in range(1, n + 1):
-        cur = [(i, 0, i, 0)]
-        for j in range(1, m + 1):
-            if ref[i - 1] == hyp[j - 1]:
-                cur.append(prev[j - 1])
-                continue
-            sub_d, sub_s, sub_del, sub_i = prev[j - 1]
-            del_d, del_s, del_del, del_i = prev[j]
-            ins_d, ins_s, ins_del, ins_i = cur[j - 1]
-            best = min(
-                (sub_d + 1, sub_s + 1, sub_del, sub_i),
-                (del_d + 1, del_s, del_del + 1, del_i),
-                (ins_d + 1, ins_s, ins_del, ins_i + 1),
-                key=lambda t: t[0],
-            )
-            cur.append(best)
-        prev = cur
-    _, subs, dels, ins = prev[m]
-    return subs, dels, ins
+    """Return substitutions, deletions and insertions, in that order."""
+    counts = Counter(op for op, _, _ in align(ref, hyp))
+    return counts["sub"], counts["del"], counts["ins"]
 
 
 def main() -> int:
@@ -102,7 +171,7 @@ def main() -> int:
     totals: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0, 0])  # S, D, I, N
     missing = []
 
-    for entry in entries:
+    for entry in guarded:
         hyp_path = args.hyp_dir / f"{entry['id']}.txt"
         if not hyp_path.exists():
             missing.append(entry["id"])

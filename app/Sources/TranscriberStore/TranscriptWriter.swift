@@ -79,27 +79,9 @@ public actor TranscriptWriter {
         language: String, processMs: Int, didDiarize: Bool,
         performanceJSON: String? = nil, for id: UUID
     ) throws -> Int {
-        guard let recording = try find(id) else { return 0 }
-
-        let revision = ((recording.transcripts ?? []).map(\.revision).max() ?? 0) + 1
-        let transcript = StoredTranscript(revision: revision, modelId: modelId,
-                                          language: language)
-        transcript.processMs = processMs
-        transcript.performanceJSON = performanceJSON
-        transcript.didDiarize = didDiarize
-        transcript.recording = recording
-        modelContext.insert(transcript)
-        // A new diarization numbers the speakers afresh; keep the labels, names and
-        // colours a person has already given to the same voices (SpeakerMatching).
-        let carried = carriedSpeakers(segments: segments, roster: roster, on: recording,
-                                      excluding: [transcript.id])
-        insert(carried.segments, into: transcript)
-
-        syncSpeakers(carried.roster, on: recording)
-        recording.updatedAt = Date()
-        RecordingStore.reindexOffMain(recording)
-        try modelContext.save()
-        return revision
+        try completeTranscript(nil, segments: segments, roster: roster, modelId: modelId,
+                               language: language, processMs: processMs, didDiarize: didDiarize,
+                               performanceJSON: performanceJSON, for: id)
     }
 
     // MARK: - Progressive transcription
@@ -122,12 +104,21 @@ public actor TranscriptWriter {
         return transcript.id
     }
 
+    enum RevisionError: LocalizedError {
+        case invalidPartial
+
+        var errorDescription: String? {
+            "This transcript is no longer open for this recording."
+        }
+    }
+
     /// One decoded window's worth of segments.
     ///
     /// No reindex here: the search text is rebuilt once at completion. Doing it
     /// per batch would walk every segment so far on every window.
     public func appendPartial(_ segments: [Segment], to transcriptId: UUID) throws {
         guard !segments.isEmpty, let transcript = try findTranscript(transcriptId) else { return }
+        guard !transcript.isComplete else { throw RevisionError.invalidPartial }
         insert(segments, into: transcript)
         try modelContext.save()
     }
@@ -160,18 +151,13 @@ public actor TranscriptWriter {
         performanceJSON: String? = nil,
         for id: UUID
     ) throws -> Int {
-        guard let transcriptId,
-              let open = try findTranscript(transcriptId),
-              let recording = open.recording
-        else {
-            return try storeTranscript(segments: segments, roster: roster, modelId: modelId,
-                                       language: language, processMs: processMs,
-                                       didDiarize: didDiarize,
-                                       performanceJSON: performanceJSON, for: id)
+        guard let recording = try find(id) else { return 0 }
+        let open = try transcriptId.flatMap { try findTranscript($0) }
+        // Never delete a finished revision, or a different job’s partial rows.
+        if let open, open.isComplete || open.recording?.id != id || recording.transcript?.id != open.id {
+            throw RevisionError.invalidPartial
         }
 
-        let openRevision = open.revision
-        let openId = open.id
         let final = StoredTranscript(
             revision: ((recording.transcripts ?? []).map(\.revision).max() ?? 0) + 1,
             modelId: modelId, language: language
@@ -182,17 +168,19 @@ public actor TranscriptWriter {
         final.isComplete = true
         modelContext.insert(final)
         final.recording = recording
-        // See `storeTranscript`: the open revision of this job has no speakers and
-        // `final` is empty, so neither is the earlier run.
+        // Partial revisions never qualify as speaker evidence.
         let carried = carriedSpeakers(segments: segments, roster: roster, on: recording,
-                                      excluding: [openId, final.id])
+                                      excluding: [final.id])
         insert(carried.segments, into: final)
 
         syncSpeakers(carried.roster, on: recording)
         recording.updatedAt = Date()
-        RecordingStore.reindexOffMain(recording)
+        RecordingStore.reindex(recording)
         try modelContext.save()
 
+        guard let open else { return final.revision }
+        let openId = open.id
+        let openRevision = open.revision
         // The final rows are safe. Now the partial ones go: by predicate, which
         // is one statement where a delete of each row is a walk of the
         // relationship for each row.
@@ -238,7 +226,7 @@ public actor TranscriptWriter {
             row.index = index
         }
         recording.updatedAt = Date()
-        RecordingStore.reindexOffMain(recording)
+        RecordingStore.reindex(recording)
         try modelContext.save()
         return removed
     }
@@ -292,11 +280,11 @@ public actor TranscriptWriter {
             ? rows
             : labelledRows(on: recording, excluding: [transcript.id]) ?? rows
         let plan = speakerCarryPlan(rows: evidence, recording: recording, spans: spans, roster: roster)
-        let sorted = plan.relabel(spans).sorted { $0.startMs < $1.startMs }
+        let index = OverlapIndex(plan.relabel(spans))
         for row in rows {
-            row.speakerId = SegmentMerger.dominantSpeaker(
+            row.speakerId = index.dominantSpeaker(
                 startMs: row.startMs, endMs: row.endMs,
-                spans: sorted, minShare: policy.minSpeakerShare
+                minShare: policy.minSpeakerShare
             )?.speakerId
         }
         transcript.didDiarize = true
@@ -317,24 +305,7 @@ public actor TranscriptWriter {
     /// it, while the earlier revision still pointed at those labels.
     private func syncSpeakers(_ roster: [SpeakerLabel], on recording: StoredRecording) {
         guard !roster.isEmpty else { return }
-        var existing = Dictionary(
-            (recording.speakers ?? []).map { ($0.speakerId, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        for (offset, label) in roster.enumerated() {
-            if let row = existing.removeValue(forKey: label.id) {
-                row.speechMs = label.speechMs
-                row.colorIndex = offset
-            } else {
-                let row = StoredSpeaker(speakerId: label.id,
-                                        displayName: label.displayName,
-                                        speechMs: label.speechMs,
-                                        colorIndex: offset)
-                row.recording = recording
-                modelContext.insert(row)
-            }
-        }
-        for orphan in existing.values { modelContext.delete(orphan) }
+        RecordingStore.syncSpeakers(roster, on: recording, in: modelContext)
     }
 
     private func find(_ id: UUID) throws -> StoredRecording? {
@@ -343,20 +314,6 @@ public actor TranscriptWriter {
         )
         descriptor.fetchLimit = 1
         return try modelContext.fetch(descriptor).first
-    }
-}
-
-extension RecordingStore {
-    /// The same flattening as `reindex`, callable from the writer actor.
-    ///
-    /// `RecordingStore` is main-actor because it is the UI's entry point; the
-    /// background writer needs this one operation and nothing else from it.
-    nonisolated static func reindexOffMain(_ recording: StoredRecording) {
-        var parts = [recording.title, recording.summary, recording.body]
-        parts.append(contentsOf: (recording.transcript?.orderedSegments ?? []).map(\.displayText))
-        parts.append(contentsOf: (recording.items ?? []).map(\.text))
-        parts.append(contentsOf: (recording.bookmarks ?? []).map(\.label))
-        recording.searchText = parts.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
 

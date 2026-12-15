@@ -67,6 +67,24 @@ final class LaneWorkingCopyTests: XCTestCase {
         XCTAssertGreaterThan(rms(try MappedPCM(contentsOf: out)), 0.05)
     }
 
+    // 9ad5713. Every out-of-range selection falls back to the default mix,
+    // even a negative index that would read before an interleaved frame.
+    func testMissingChannelsMatchTheDefaultStereoMix() async throws {
+        let archive = scratch.appendingPathComponent("stereo.m4a")
+        try write(archive, left: (frequency: 440, amplitude: 0.7),
+                  right: (frequency: 880, amplitude: 0.1), seconds: 1)
+        let mixed = scratch.appendingPathComponent("mix.wav")
+        _ = try await AudioCache.build(from: archive, to: mixed)
+        let expected = try MappedPCM(contentsOf: mixed)
+        for channel in [Int.min, -1, 2, 3, Int.max] {
+            let file = scratch.appendingPathComponent("channel-\(channel).wav")
+            _ = try await AudioCache.build(from: archive, to: file, channel: channel)
+            let actual = try MappedPCM(contentsOf: file)
+            XCTAssertEqual(actual.sampleCount, expected.sampleCount)
+            XCTAssertEqual(rms(actual), rms(expected), accuracy: 0.0001)
+        }
+    }
+
     // MARK: - Helpers
 
     private typealias Tone = (frequency: Double, amplitude: Float)

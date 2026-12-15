@@ -18,13 +18,11 @@ Two things this adds over letting each session call the adapter directly:
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from .adapters.base import ASRAdapter, Result
-
-log = logging.getLogger("asr.scheduler")
 
 
 class SessionLimitReached(RuntimeError):
@@ -56,8 +54,7 @@ class InferenceScheduler:
         self.stats = SchedulerStats()
         self._pending: dict[str, _Request] = {}
         self._inflight: dict[str, _Request] = {}
-        self._order: list[str] = []          # round-robin cursor over session ids
-        self._registered: set[str] = set()
+        self._registered: OrderedDict[str, None] = OrderedDict()
         self._wake = asyncio.Event()
         self._worker: asyncio.Task | None = None
         self._running = False
@@ -92,13 +89,10 @@ class InferenceScheduler:
             raise SessionLimitReached(
                 f"at capacity ({self.max_sessions} concurrent sessions)"
             )
-        self._registered.add(session_id)
-        self._order.append(session_id)
+        self._registered[session_id] = None
 
     def unregister(self, session_id: str) -> None:
-        self._registered.discard(session_id)
-        if session_id in self._order:
-            self._order.remove(session_id)
+        self._registered.pop(session_id, None)
         # Release both the queued hop and any hop already running. The running
         # one cannot be un-run -- the model is mid-inference -- but the caller
         # is gone, so leaving its future unresolved would hang the coroutine
@@ -145,10 +139,7 @@ class InferenceScheduler:
             request = self._next_request()
             if request is None:
                 self._wake.clear()
-                try:
-                    await asyncio.wait_for(self._wake.wait(), timeout=0.5)
-                except asyncio.TimeoutError:
-                    pass
+                await self._wake.wait()
                 continue
 
             waited_ms = int((time.monotonic() - request.queued_at) * 1000)
@@ -169,9 +160,11 @@ class InferenceScheduler:
 
     def _next_request(self) -> _Request | None:
         """Round-robin over sessions that have something waiting."""
-        for _ in range(len(self._order)):
-            session_id = self._order[0]
-            self._order.append(self._order.pop(0))   # rotate
+        if not self._pending:
+            return None
+        for _ in range(len(self._registered)):
+            session_id = next(iter(self._registered))
+            self._registered.move_to_end(session_id)
             request = self._pending.pop(session_id, None)
             if request is not None and not request.future.done():
                 return request
