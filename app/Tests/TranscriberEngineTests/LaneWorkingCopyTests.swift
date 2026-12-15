@@ -70,18 +70,22 @@ final class LaneWorkingCopyTests: XCTestCase {
     // 9ad5713. Every out-of-range selection falls back to the default mix,
     // even a negative index that would read before an interleaved frame.
     func testMissingChannelsMatchTheDefaultStereoMix() async throws {
-        let archive = scratch.appendingPathComponent("stereo.m4a")
+        // Use PCM at the working rate. Separate AAC decodes with resampling
+        // can differ by a few frames even when both request the same mix.
+        let archive = scratch.appendingPathComponent("stereo.wav")
         try write(archive, left: (frequency: 440, amplitude: 0.7),
                   right: (frequency: 880, amplitude: 0.1), seconds: 1)
         let mixed = scratch.appendingPathComponent("mix.wav")
         _ = try await AudioCache.build(from: archive, to: mixed)
         let expected = try MappedPCM(contentsOf: mixed)
+        XCTAssertEqual(expected.sampleCount, Audio.sampleRate)
+        XCTAssertGreaterThan(rms(expected), 0.05)
         for channel in [Int.min, -1, 2, 3, Int.max] {
             let file = scratch.appendingPathComponent("channel-\(channel).wav")
             _ = try await AudioCache.build(from: archive, to: file, channel: channel)
             let actual = try MappedPCM(contentsOf: file)
-            XCTAssertEqual(actual.sampleCount, expected.sampleCount)
-            XCTAssertEqual(rms(actual), rms(expected), accuracy: 0.0001)
+            XCTAssertEqual(actual.sampleCount, expected.sampleCount, "channel \(channel)")
+            XCTAssertEqual(rms(actual), rms(expected), accuracy: 0.0001, "channel \(channel)")
         }
     }
 
@@ -91,14 +95,21 @@ final class LaneWorkingCopyTests: XCTestCase {
 
     private func write(_ url: URL, left: Tone, right: Tone?, seconds: Double) throws {
         let channels: AVAudioChannelCount = right == nil ? 1 : 2
-        let rate = 48_000.0
+        let pcm = url.pathExtension == "wav"
+        let rate = pcm ? Double(Audio.sampleRate) : 48_000.0
         let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels)!
-        let file = try AVAudioFile(forWriting: url, settings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
+        var settings: [String: Any] = [
+            AVFormatIDKey: pcm ? kAudioFormatLinearPCM : kAudioFormatMPEG4AAC,
             AVSampleRateKey: rate,
             AVNumberOfChannelsKey: Int(channels),
-            AVEncoderBitRateKey: 64_000 * Int(channels),
-        ], commonFormat: .pcmFormatFloat32, interleaved: false)
+        ]
+        if pcm {
+            settings[AVLinearPCMBitDepthKey] = 16
+        } else {
+            settings[AVEncoderBitRateKey] = 64_000 * Int(channels)
+        }
+        let file = try AVAudioFile(forWriting: url, settings: settings,
+                                   commonFormat: .pcmFormatFloat32, interleaved: false)
 
         let frames = AVAudioFrameCount(rate * seconds)
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
