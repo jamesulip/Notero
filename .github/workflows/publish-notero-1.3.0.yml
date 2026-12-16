@@ -1,0 +1,111 @@
+name: Publish Notero 1.3.0
+on:
+  push:
+    branches: [publish/notero-1.3.0]
+permissions:
+  contents: read
+env:
+  RELEASE_SHA: '46d462cc019d16a620694a4d249796da1deed32c'
+  RELEASE_TAG: v1.3.0
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '46d462cc019d16a620694a4d249796da1deed32c'
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify sources
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "880abe97d0a087f788fb7d559b22ea9348ace896"
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(uname -m)" = arm64
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Test the merged app
+        working-directory: app
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/swift.log"
+          grep -qE "Executed [1-9][0-9]* tests" "$RUNNER_TEMP/swift.log"
+          grep -qE "Test run with [1-9][0-9]* tests.* passed" "$RUNNER_TEMP/swift.log"
+          python3 scripts/check-cli.py
+      - name: Assemble and validate the release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/highlights.md" <<'NOTES'
+          ### Recording and review
+
+          - Browse the redesigned sidebar, search recordings and jump to the current speaker turn during playback.
+          - See the recording clock, input level and optional live transcript alongside Mute, Pause, Stop and Bookmark.
+          - Export or copy the transcript revision you’re viewing.
+
+          ### Tagalog and English
+
+          - Try **Settings → General → Language → Tagalog + English** when the conversation switches between languages for several sentences at a time. Keep **Tagalog / Taglish** for frequent switches within a sentence.
+          - Bilingual decoding took 20.7% less time on seven real recordings on an M2 Pro. This measures decoding and retries only.
+          - Accurate mode keeps shorter replies and detects more overlapping speech. Double-check speaker labels when voices overlap.
+
+          ### Reliability
+
+          - Added safeguards for recording and metadata writes and fixed word ordering when live transcription commits a partial sentence.
+          - This build is ad-hoc signed and has not been notarized. macOS may ask for microphone and system audio permissions again.
+
+          [Read the guide and see the redesigned workspace](https://github.com/jamesulip/Notero/blob/v1.3.0/README.md) · [Full changelog](https://github.com/jamesulip/Notero/blob/v1.3.0/CHANGELOG.md)
+          NOTES
+          app/scripts/release.sh --dry-run --notes "$RUNNER_TEMP/highlights.md"
+          set -euo pipefail
+          archive=app/dist/Notero-1.3.0.zip
+          target=$(mktemp -d)
+          ditto -x -k "$archive" "$target"
+          bundle="$target/Notero.app"
+          plist="$bundle/Contents/Info.plist"
+          plutil -lint "$plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = 1.3.0
+          test "$(plutil -extract CFBundleVersion raw "$plist")" = "$(git rev-list --count HEAD)"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = local.notero
+          test -x "$bundle/Contents/MacOS/Notero"
+          lipo -verify_arch arm64 "$bundle/Contents/MacOS/Notero"
+          codesign --verify --deep --strict --verbose=2 "$bundle"
+          cmp app/Notero.app/Contents/MacOS/Notero "$bundle/Contents/MacOS/Notero"
+          unzip -tq "$archive"
+          (cd app/dist && shasum -a 256 Notero-1.3.0.zip > Notero-1.3.0.zip.sha256 && shasum -a 256 -c Notero-1.3.0.zip.sha256)
+          rm -rf "$target"
+          cp app/.build/release-tools/notes.md app/dist/notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: app/dist/
+          if-no-files-found: error
+          retention-days: 2
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+      - name: Publish the verified ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c Notero-1.3.0.zip.sha256
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$RELEASE_SHA"
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_SHA" --jq .commit.tree.sha)" = "880abe97d0a087f788fb7d559b22ea9348ace896"
+          gh release create "$RELEASE_TAG" --target "$RELEASE_SHA" --title "Notero 1.3.0" --notes-file notes.md Notero-1.3.0.zip Notero-1.3.0.zip.sha256
+          gh release view "$RELEASE_TAG" --json url,assets,isDraft,isPrerelease
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_SHA"
+          mkdir verify
+          gh release download "$RELEASE_TAG" --dir verify
+          (cd verify && sha256sum -c Notero-1.3.0.zip.sha256)
