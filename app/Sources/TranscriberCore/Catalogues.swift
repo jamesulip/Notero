@@ -110,7 +110,13 @@ public struct LanguageOption: Identifiable, Hashable, Sendable {
 /// Indonesian, because it hears the voice rather than reading the script. So it
 /// is offered, listed last, and flagged.
 public enum LanguageCatalogue {
+    /// An app setting. Never pass this identifier to a model as a language token.
+    public static let tagalogEnglish = "tl-en"
+
     public static let all: [LanguageOption] = [
+        LanguageOption(id: tagalogEnglish, label: "Tagalog + English",
+                       note: "Experimental. Switches between Tagalog and English. For frequent switches within a sentence, use Tagalog / Taglish to reduce unwanted translation.",
+                       isAutoDetect: false),
         LanguageOption(id: "tl", label: "Tagalog / Taglish",
                        note: "Forced Tagalog. The app writes code-switched English as the speaker said it.",
                        isAutoDetect: false),

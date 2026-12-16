@@ -116,19 +116,27 @@ id by name match is a change that this project usually refuses.**
 
 ## Languages
 
-The app forces one language and does not translate. It writes code-switched
-English inside another language as the speaker said it.
+The app requests transcription in the original language. **Tagalog + English**
+(`tl-en`) uses the selected multilingual model to check each live or offline
+window. It chooses English when English wins with probability at least 0.90.
+Otherwise it uses the Tagalog setting, including when the check fails.
+An English result with missing or low mean word confidence (below 0.75),
+repetition or a failed log probability check gets a second pass in Tagalog.
+The second pass replaces the English result if it has words and higher mean
+confidence or the English pass was empty. Both thresholds are heuristics.
+Speech within a window can still mix languages. This adds a language check
+per decode and sometimes a second decode. See the
+[real-speech evaluation](../eval/BILINGUAL.md).
 
 `LanguageCatalogue.all` gives the choices in Settings:
 
-Tagalog / Taglish (`tl`, the default), English (`en`), Indonesian (`id`),
+Tagalog + English (`tl-en`), Tagalog / Taglish (`tl`, the default), English (`en`), Indonesian (`id`),
 Malay (`ms`), Chinese (`zh`), Japanese (`ja`), Korean (`ko`), Spanish (`es`),
 French (`fr`), German (`de`), Portuguese (`pt`), Arabic (`ar`), Hindi (`hi`),
 Vietnamese (`vi`), Thai (`th`), and Auto-detect (`auto`).
 
-The command-line tool passes `--language CODE` to the model without a check
-against this list. Any language code that the model supports therefore works
-from the command line.
+The command-line tool accepts `--language tl-en`, `--language auto` and
+individual language codes supported by the model.
 
 **Automatic detection is available, and the app marks it as a risk.** The
 decoder picks a language for each window, and it can translate instead of

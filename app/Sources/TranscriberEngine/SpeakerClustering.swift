@@ -35,13 +35,7 @@ public struct TurnClusterer: Sendable {
     /// Places one turn. Returns the id of the cluster it joined or founded.
     /// `embedding` must already be unit length; see `normalized`.
     public mutating func assign(_ embedding: [Float], durationMs: Int) -> String {
-        // Compute each dot product once. Strict comparison keeps the first
-        // cluster on ties, including turns too short to found a new one.
-        var nearest: (index: Int, distance: Float)?
-        for index in clusters.indices {
-            let distance = Self.cosineDistance(embedding, clusters[index].centroid)
-            if nearest == nil || distance < nearest!.distance { nearest = (index, distance) }
-        }
+        let nearest = nearestCluster(to: embedding)
         if let (found, distance) = nearest,
            distance < sameSpeakerDistance || durationMs < foundingTurnMs {
             clusters[found] = Self.absorb(clusters[found], embedding, weightMs: durationMs)
@@ -52,6 +46,22 @@ public struct TurnClusterer: Sendable {
         nextID += 1
         clusters.append(cluster)
         return cluster.id
+    }
+
+    /// Match without moving a centroid or creating a speaker. Ties keep
+    /// the earliest cluster, just as they do during assignment.
+    func speaker(for embedding: [Float], excluding occupied: Set<String> = []) -> String? {
+        nearestCluster(to: embedding, excluding: occupied).map { clusters[$0.index].id }
+    }
+
+    private func nearestCluster(to embedding: [Float], excluding occupied: Set<String> = [])
+        -> (index: Int, distance: Float)? {
+        var nearest: (index: Int, distance: Float)?
+        for index in clusters.indices where !occupied.contains(clusters[index].id) {
+            let distance = Self.cosineDistance(embedding, clusters[index].centroid)
+            if nearest == nil || distance < nearest!.distance { nearest = (index, distance) }
+        }
+        return nearest
     }
 
     /// Pulls the cluster count toward how many people were in the room.

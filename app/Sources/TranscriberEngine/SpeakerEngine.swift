@@ -20,15 +20,10 @@ public actor SpeakerEngine: SpeakerDiarizing {
     /// fixtures without editing the engine (`eval/run_diarization_ab.py` runs
     /// the arms; `eval/tuning_verdict.py` holds the rule a change has to meet).
     public struct Tuning: Sendable, Equatable {
-        /// FluidAudio's first pass drops a segment shorter than this, and a
-        /// segment shorter than this cannot found a speaker there either. A meeting
-        /// turn shorter than a second is almost always a backchannel ("oo",
-        /// "sige") landing inside someone else's sentence, and crediting it to
-        /// a new speaker fragments the transcript.
-        ///
-        /// This is the minimum for `accurate` mode, where a second pass re-embeds
-        /// every turn and a short turn can join a speaker but never found one.
-        public var firstPassMinSpeechSeconds: Float = 1.0
+        /// Recover short replies in Accurate mode. The second pass still
+        /// requires a two-second turn to add another speaker. See the
+        /// CEnTaCS and AMI comparison in docs/DIARIZATION.md.
+        public var firstPassMinSpeechSeconds: Float = 0.6
         /// The same minimum for `fast` mode, which has no second pass: whatever
         /// the first pass decides is the answer, and a lower minimum lets its
         /// online clustering found phantom speakers from short segments.
@@ -70,11 +65,8 @@ public actor SpeakerEngine: SpeakerDiarizing {
 
     private let modelsDirectory: URL
     private let tuning: Tuning
-    /// What `prepare` loaded. Kept so a manager can be built for each mode:
-    /// FluidAudio's first-pass minimum is a `let` of the manager, so two modes
-    /// that want two minimums need two managers over the same models.
+    /// Share model weights between lanes, but keep their voices separate.
     private var models: DiarizerModels?
-    private var managers: [DiarizationMode: DiarizerManager] = [:]
 
     /// How much audio to hand the diarizer at a time.
     ///
@@ -114,15 +106,12 @@ public actor SpeakerEngine: SpeakerDiarizing {
     }
 
     public func unload() {
-        for manager in managers.values { manager.cleanup() }
-        managers = [:]
         models = nil
     }
 
-    /// The manager for a mode, built on first use and kept until `unload` so its
-    /// speaker database carries across the windows of one recording.
+    /// Each diarize call owns one speaker database across all its windows.
+    /// A recording can have independent room and call lanes in the same job.
     private func manager(for mode: DiarizationMode) throws -> DiarizerManager {
-        if let existing = managers[mode] { return existing }
         guard let models else { throw EngineError.modelNotLoaded }
         var config = DiarizerConfig.default
         config.minSpeechDuration = tuning.firstPassMinSpeechSeconds(for: mode)
@@ -131,7 +120,6 @@ public actor SpeakerEngine: SpeakerDiarizing {
         // nothing. Left at its default.
         let manager = DiarizerManager(config: config)
         manager.initialize(models: models)
-        managers[mode] = manager
         return manager
     }
 
@@ -144,6 +132,7 @@ public actor SpeakerEngine: SpeakerDiarizing {
         guard source.sampleCount > Audio.sampleRate else { return [] }
         guard mode.performsDiarization else { return [] }
         let manager = try manager(for: mode)
+        defer { manager.cleanup() }
 
         var spans: [SpeakerSpan] = []
         let windows = Self.processingWindows(
@@ -159,11 +148,16 @@ public actor SpeakerEngine: SpeakerDiarizing {
             let result = try manager.performCompleteDiarization(
                 samples, sampleRate: Audio.sampleRate, atTime: startSeconds
             )
-            spans.append(contentsOf: result.segments.map {
-                SpeakerSpan(
+            // FluidAudio pads the last chunk to ten seconds. Keep that
+            // padding out of the timeline and the second-pass embeddings.
+            spans.append(contentsOf: result.segments.compactMap {
+                let start = max(window.startMs, Int($0.startTimeSeconds * 1000))
+                let end = min(window.endMs, Int($0.endTimeSeconds * 1000))
+                guard start < end else { return nil }
+                return SpeakerSpan(
                     speakerId: $0.speakerId,
-                    startMs: Int($0.startTimeSeconds * 1000),
-                    endMs: Int($0.endTimeSeconds * 1000),
+                    startMs: start,
+                    endMs: end,
                     quality: Double($0.qualityScore)
                 )
             })
@@ -216,7 +210,13 @@ public actor SpeakerEngine: SpeakerDiarizing {
         var out: [SpeechRegion] = []
         var start = region.startMs
         while start < region.endMs {
-            let end = min(region.endMs, start + windowMs)
+            var end = min(region.endMs, start + windowMs)
+            // The model skips windows of one second or less. Move one
+            // whole 10 s chunk into a short tail to keep its audio and
+            // preserve the chunk boundaries used by the first pass.
+            if end < region.endMs, region.endMs - end <= 1_000 {
+                end -= 10_000
+            }
             out.append(SpeechRegion(startMs: start, endMs: end))
             start = end
         }
@@ -240,11 +240,9 @@ public actor SpeakerEngine: SpeakerDiarizing {
     /// directly: the same two voices cluster apart the moment they stop
     /// sharing a chunk.)
     ///
-    /// So the first pass is trusted only for *where turns are*, never for who
-    /// spoke: each merged span is re-embedded from exactly its own audio and
-    /// the spans are re-clustered globally, longest first, so the cleanest
-    /// embeddings found the clusters and two-second replies only ever join
-    /// them.
+    /// Re-embed each merged span from its own audio and cluster globally,
+    /// longest first. The first-pass label is a fallback only if extracting
+    /// an embedding fails. See `relabel` for how ambiguous labels are handled.
     private func recluster(
         _ spans: [SpeakerSpan], in source: any PCMSource, using manager: DiarizerManager,
         expectedSpeakers: Int?, progress: (Double) -> Void
@@ -253,11 +251,8 @@ public actor SpeakerEngine: SpeakerDiarizing {
 
         var clusterer = TurnClusterer(sameSpeakerDistance: tuning.sameSpeakerDistance,
                                       foundingTurnMs: tuning.foundingTurnMs)
-        var out: [SpeakerSpan] = []
-        out.reserveCapacity(spans.count)
-        /// Which spans were placed by the clusterer, as opposed to keeping
-        /// their first-pass label. Only these are subject to consolidation.
-        var placed = Set<UUID>()
+        var embeddings: [UUID: [Float]] = [:]
+        embeddings.reserveCapacity(spans.count)
 
         let ordered = spans.sorted { $0.durationMs > $1.durationMs }
         for (index, span) in ordered.enumerated() {
@@ -271,31 +266,92 @@ public actor SpeakerEngine: SpeakerDiarizing {
             guard let raw = try? manager.extractSpeakerEmbedding(from: samples),
                   manager.validateEmbedding(raw),
                   let embedding = TurnClusterer.normalized(raw) else {
-                // Unembeddable audio keeps its first-pass guess: possibly
-                // fused, but strictly better than dropping the turn.
-                out.append(span)
+                // Resolve the first-pass label after all turns are clustered.
                 continue
             }
 
-            var copy = span
-            copy.speakerId = clusterer.assign(embedding, durationMs: span.durationMs)
-            placed.insert(copy.id)
-            out.append(copy)
+            embeddings[span.id] = embedding
+            _ = clusterer.assign(embedding, durationMs: span.durationMs)
         }
 
-        if let target = expectedSpeakers, target > 0 {
-            let aliases = clusterer.consolidate(toward: target,
-                                                withinDistance: tuning.consolidationDistance)
-            if !aliases.isEmpty {
-                out = out.map { span in
-                    guard placed.contains(span.id), let to = aliases[span.speakerId] else { return span }
-                    var copy = span
-                    copy.speakerId = to
-                    return copy
+        _ = clusterer.consolidate(toward: expectedSpeakers ?? 0,
+                                  withinDistance: tuning.consolidationDistance)
+        // Early turns may have been assigned before the other voice was
+        // heard. Compare them again using the completed speaker profiles.
+        let labels = try embeddings.compactMapValues { embedding -> String? in
+            try Task.checkCancellation()
+            return clusterer.speaker(for: embedding)
+        }
+        var placed = Self.relabel(spans, labels: labels)
+        try Self.restoreOverlap(in: &placed, original: spans, embeddings: embeddings, clusterer: clusterer)
+        return placed
+    }
+
+    /// Two simultaneous turns can both match the louder voice. Keep that
+    /// voice across their union and recover a second one only where both
+    /// were active. The input is chronological and relabel preserves order.
+    static func restoreOverlap(in placed: inout [SpeakerSpan], original: [SpeakerSpan],
+                               embeddings: [UUID: [Float]], clusterer: TurnClusterer) throws {
+        guard placed.count > 1, clusterer.clusters.count > 1 else { return }
+        let used = Set(placed.map(\.speakerId))
+        let unused = Set(clusterer.clusters.map(\.id)).subtracting(used)
+        // Keep original time ranges separate from any unions already emitted.
+        var active: [(source: Int, output: Int)] = []
+        for (i, turn) in original.enumerated() {
+            try Task.checkCancellation()
+            active.removeAll { original[$0.source].endMs <= turn.startMs }
+            var output = i
+            defer { active.append((i, output)) }
+            guard active.count == 1, let previous = active.first else { continue }
+
+            let earlier = original[previous.source]
+            let end = min(earlier.endMs, turn.endMs)
+            let lead = previous.output
+            // Skip three-way overlaps, boundary jitter and duplicate turns.
+            guard i + 1 == original.count || original[i + 1].startMs >= end,
+                  end - turn.startMs >= 250,
+                  earlier.speakerId != turn.speakerId,
+                  placed[lead].speakerId == placed[i].speakerId,
+                  let left = embeddings[earlier.id], let right = embeddings[turn.id]
+            else { continue }
+
+            let voice = earlier.durationMs < turn.durationMs ? left : right
+            let occupied = unused.union([placed[lead].speakerId])
+            guard let other = clusterer.speaker(for: voice, excluding: occupied) else { continue }
+
+            placed[lead].endMs = max(placed[lead].endMs, turn.endMs)
+            placed[i].endMs = end
+            placed[i].speakerId = other
+            placed[i].quality = nil
+            output = lead
+        }
+    }
+
+    /// FluidAudio's numeric IDs and our T-prefixed IDs name different sets
+    /// of speakers. Reuse an established label for a failed embedding only
+    /// when every successfully placed turn of that first-pass speaker agrees.
+    /// A split or unknown voice keeps its original ID. Adjacency alone is
+    /// unreliable evidence at a speaker change.
+    static func relabel(_ spans: [SpeakerSpan], labels: [UUID: String]) -> [SpeakerSpan] {
+        var candidates: [String: Set<String>] = [:]
+        if labels.count < spans.count {
+            for span in spans {
+                if let label = labels[span.id] {
+                    candidates[span.speakerId, default: []].insert(label)
                 }
             }
         }
-        return out.sorted { $0.startMs < $1.startMs }
+        // Keep the chronological order produced by merge, including ties.
+        return spans.map { span in
+            var copy = span
+            if let label = labels[span.id] {
+                copy.speakerId = label
+            } else if let matches = candidates[span.speakerId], matches.count == 1,
+                      let label = matches.first {
+                copy.speakerId = label
+            }
+            return copy
+        }
     }
 
     /// Joins spans the chunking split at a window edge, and drops the

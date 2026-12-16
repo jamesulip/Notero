@@ -117,7 +117,8 @@ public enum OfflinePipeline {
         public var tokens: [Token]
         public var detectedLanguage: String?
         /// What the decoder reported for each window, in order. The single
-        /// `detectedLanguage` above is the first of these; on `auto` the rest
+        /// `detectedLanguage` above preserves the bilingual mode for the document.
+        /// For other modes it is the first of these. On `auto` the rest
         /// show whether the decoder changed its mind mid-recording, which is
         /// the failure mode auto-detect is flagged for on Taglish.
         public var windowLanguages: [String?] = []
@@ -215,7 +216,7 @@ public enum OfflinePipeline {
         }
         return DecodeReport(
             tokens: tokens.sorted { $0.startMs < $1.startMs },
-            detectedLanguage: detected,
+            detectedLanguage: language == LanguageCatalogue.tagalogEnglish ? language : detected,
             windowLanguages: perWindow,
             retriedWindows: retried,
             droppedWindows: dropped,
@@ -417,9 +418,12 @@ public enum OfflinePipeline {
     ) async throws -> Outcome {
         var detected: String?
 
+        // Reuse the original PCM for lead-ins and the first sampled attempt.
+        let samples = source.floats(msRange: window.startMs..<window.endMs)
+        let encoding = WindowEncoder.makeWindow(for: language)
         // Deterministic stage.
-        if let greedy = try await run(window, leadInMs: 0, attempt: 0, sampling: .greedyOnly,
-                                      in: source, using: asr, language: language, prompt: prompt) {
+        if let greedy = try await run(samples, leadInMs: 0, attempt: 0, sampling: .greedyOnly,
+                                      encoding: encoding, using: asr, language: language, prompt: prompt) {
             detected = greedy.detectedLanguage
             let produced = rebase(greedy.tokens, into: window, keeping: window, notBefore: floorMs)
             if !produced.isEmpty, greedy.quality?.passedGates ?? true {
@@ -429,8 +433,8 @@ public enum OfflinePipeline {
                 for leadInMs in leadInRetriesMs {
                     try Task.checkCancellation()
                     guard let retry = try await run(
-                        window, leadInMs: leadInMs, attempt: 0, sampling: .greedyOnly,
-                        in: source, using: asr, language: language, prompt: prompt
+                        samples, leadInMs: leadInMs, attempt: 0, sampling: .greedyOnly,
+                        using: asr, language: language, prompt: prompt
                     ) else { break }
                     detected = detected ?? retry.detectedLanguage
                     let produced = rebase(retry.tokens, into: window, keeping: window,
@@ -450,9 +454,12 @@ public enum OfflinePipeline {
                 startMs: max(0, window.startMs - widen),
                 endMs: min(source.durationMs, window.endMs + widen)
             )
+            let audio = decodeWindow == window ? samples
+                : source.floats(msRange: decodeWindow.startMs..<decodeWindow.endMs)
             guard let output = try await run(
-                decodeWindow, leadInMs: 0, attempt: attempt, sampling: .resampleOnly,
-                in: source, using: asr, language: language, prompt: prompt
+                audio, leadInMs: 0, attempt: attempt, sampling: .resampleOnly,
+                encoding: decodeWindow == window ? encoding : nil,
+                using: asr, language: language, prompt: prompt
             ) else { break }
             detected = detected ?? output.detectedLanguage
             let produced = rebase(output.tokens, into: decodeWindow,
@@ -485,25 +492,28 @@ public enum OfflinePipeline {
         return Outcome(tokens: tokens, language: detected, neededRetry: !tokens.isEmpty)
     }
 
-    /// One call to the recognizer on `decodeWindow`, optionally with silence in
-    /// front of it. Tokens come back on the clock of `decodeWindow` itself: the
+    /// One call to the recognizer on the given samples, optionally with silence in
+    /// front of it. Tokens come back on the clock of the original audio: the
     /// lead-in is taken off again, and anything the model heard inside it is
     /// dropped, because that audio is digital silence.
     private static func run(
-        _ decodeWindow: SpeechRegion, leadInMs: Int, attempt: Int,
-        sampling: ASRRequest.Sampling, in source: any PCMSource,
+        _ audio: [Float], leadInMs: Int, attempt: Int,
+        sampling: ASRRequest.Sampling, encoding: WindowEncoder.Window? = nil,
         using asr: any SpeechRecognizing, language: String, prompt: String?
     ) async throws -> ASROutput? {
-        var samples = source.floats(msRange: decodeWindow.startMs..<decodeWindow.endMs)
+        var samples = audio
         guard samples.count > Audio.sampleRate / 10 else { return nil }
         if leadInMs > 0 {
             samples.insert(contentsOf: repeatElement(0, count: leadInMs * Audio.sampleRate / 1000),
                            at: 0)
         }
-        var output = try await asr.transcribe(ASRRequest(
+        let request = ASRRequest(
             samples: samples, language: language, prompt: prompt,
             wordTimestamps: true, decodeAttempt: attempt, sampling: sampling
-        ))
+        )
+        var output = try await WindowEncoder.$window.withValue(encoding) {
+            try await asr.transcribe(request)
+        }
         if leadInMs > 0 {
             output.tokens = output.tokens.compactMap { token in
                 guard token.endMs > leadInMs else { return nil }

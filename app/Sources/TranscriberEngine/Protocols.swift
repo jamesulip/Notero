@@ -10,7 +10,7 @@ import TranscriberCore
 public struct ASRRequest: Sendable {
     /// 16 kHz mono, -1...1.
     public var samples: [Float]
-    /// BCP-47-ish code, or `"auto"`. Forced Tagalog is the default everywhere
+    /// Language code, `"tl-en"` for bilingual routing, or `"auto"`. Forced Tagalog is the default everywhere
     /// upstream; auto-detect is offered but flagged, because on Taglish the
     /// decoder resolves elsewhere and starts translating.
     public var language: String

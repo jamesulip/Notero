@@ -11,7 +11,7 @@ import TranscriberEngine
 // physical footprint. No ASR, no VAD: the only variable is speaker processing.
 // Score the output with `eval/der.py`.
 //
-//   diarbench --audio F.wav --models DIR --json OUT.json
+//   diarbench --audio F.wav --models DIR --json OUT.json [--real-audio]
 //             [--mode accurate|fast] [--expected N]
 //             [--tune key=value,...]      e.g. mergeGapMs=120,foundingTurnMs=1500
 //             [--carry-from PREVIOUS.json]
@@ -28,6 +28,7 @@ import TranscriberEngine
 // They compare two builds on the same file; they say nothing about real meetings.
 
 struct Options {
+    var realAudio = false
     var audio: URL?
     var models = URL(fileURLWithPath: NSString(
         string: "~/Library/Application Support/Transcriber/Models").expandingTildeInPath)
@@ -57,6 +58,7 @@ func parse() -> Options {
             return next
         }
         switch flag {
+        case "--real-audio": options.realAudio = true
         case "--audio": options.audio = URL(fileURLWithPath: value())
         case "--models": options.models = URL(fileURLWithPath: value())
         case "--json": options.json = URL(fileURLWithPath: value())
@@ -256,7 +258,7 @@ struct Out: Encodable {
         var end: Double
         var speaker: String       // S1, S2... after SegmentMerger.normalize
     }
-    var synthetic = true
+    var synthetic: Bool
     var label: String
     var engine: String
     var mode: String
@@ -302,6 +304,7 @@ let outSpans = normalized.spans.sorted { $0.startMs < $1.startMs }.map { span in
 }
 
 let result = Out(
+    synthetic: !options.realAudio,
     label: options.label, engine: options.engine,
     mode: options.mode == .accurate ? "accurate" : "fast",
     audio: audioURL.lastPathComponent, durationMs: source.durationMs,

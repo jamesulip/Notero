@@ -154,7 +154,7 @@ func parse() -> Options {
             print("""
             transcribe --audio FILE [--reference FILE] [--models DIR]
                        [--model ID | --tier fast|balanced|best]
-                       [--language tl] [--prompt "Maria, Jose"] [--style-hint]
+                       [--language tl|tl-en|en|auto|CODE] [--prompt "Maria, Jose"] [--style-hint]
                        [--fast-diarize | --no-diarize] [--room-mode]
                        [--format txt|markdown|srt|vtt|json] [--out FILE] [--json FILE]
                        [--live [--realtime] [--hop MS] [--pre-roll MS] [--context MS] [--adaptive-hop [--min-hop MS]]
@@ -507,7 +507,7 @@ if options.live {
     windowLanguages = decoded.windowLanguages
     if decoded.retriedWindows > 0 { log("  \(decoded.retriedWindows) window(s) needed a retry (a lead-in of silence, wider audio or half the window)") }
     if decoded.droppedWindows > 0 { log("  WARNING \(decoded.droppedWindows) window(s) never decoded — audio is missing from this transcript") }
-    if options.language == "auto" {
+    if options.language == "auto" || options.language == LanguageCatalogue.tagalogEnglish {
         let seen = decoded.windowLanguages.compactMap { $0 }
         let histogram = Dictionary(seen.map { ($0, 1) }, uniquingKeysWith: +)
             .sorted { $0.value > $1.value }

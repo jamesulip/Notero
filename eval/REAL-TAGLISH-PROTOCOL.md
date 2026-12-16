@@ -1,12 +1,10 @@
 # Producing a real Taglish reference from your own meetings
 
-**Why this exists.** Every accuracy number in this repository comes from either a
-synthetic clip (an Indonesian voice reading a Taglish script) or read Tagalog
-sentences (FLEURS). Neither is Taglish, and neither is a meeting. The only way to
-get a Taglish number is a reference that a person made from real audio. This is
-the least work that gives a number you can act on, and how to keep it honest.
-Nothing here needs the repository to see your recordings. Everything runs on your
-Mac.
+The [transcription](BILINGUAL.md) and [diarization](DIARIZATION-REAL.md)
+benchmarks include real Taglish stories with one annotated narrator per file.
+The [multi-speaker podcast check](TAGLISH-SPEAKERS.md) uses automated speaker labels.
+To measure accuracy in your own meetings, use recordings and human corrections
+that reflect how your team speaks. Everything below runs on your Mac.
 
 ## 1. What the app already gives you
 

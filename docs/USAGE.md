@@ -100,9 +100,11 @@ the transcript starts to appear early on a long recording. A banner gives the
 stage, the percentage and the time that remains. A job that stops part-way
 keeps what it had, with the label Partial.
 
-**Select the language in Settings.** The default is Tagalog, which also covers
-Taglish. The app does not translate the transcript and does not rewrite it. It
-writes code-switched English inside another language as the speaker said it.
+**Select Settings → General → Language.** Keep Tagalog / Taglish for mostly
+Tagalog speech. Choose Tagalog + English if the conversation moves between
+languages for several sentences at a time. For an English-only meeting, choose
+English. The bilingual setting checks one stretch of speech at a time, so it
+can miss a switch within a sentence.
 [MODELS.md](MODELS.md) lists the languages and explains why automatic detection
 carries a risk.
 
