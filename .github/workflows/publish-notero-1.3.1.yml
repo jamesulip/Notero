@@ -1,0 +1,101 @@
+name: Publish Notero 1.3.1
+on:
+  push:
+    branches: [publish/notero-1.3.1]
+permissions:
+  contents: read
+env:
+  RELEASE_SHA: 'dd2159611ca34c4243cc5f6b555b9e846fce18bc'
+  RELEASE_TAG: v1.3.1
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'dd2159611ca34c4243cc5f6b555b9e846fce18bc'
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify merged sources and macOS CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "62d446447df49b6c2cb9fca62bdb0d27b851f64e"
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(uname -m)" = arm64
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/25" --jq .merge_commit_sha)" = "$RELEASE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/49769548634" --jq '.head_sha + ":" + .conclusion')" = "4e0598296b6c6134cf19974f428b7f44d0b5260c:success"
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Assemble and validate the release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/highlights.md" <<'NOTES'
+          - The sidebar filters, transcript header and player stay visible when the workspace would otherwise extend beyond the window.
+          - Narrowing the window temporarily hides an open inspector. Widening the window brings it back.
+          - Notero starts without setting up microphone-test playback. If you try to play a take without an audio output, Notero asks you to connect one.
+
+          This build is ad-hoc signed and has not been notarized. macOS may ask for microphone and system audio permissions again.
+
+          [Full changelog](https://github.com/jamesulip/Notero/blob/v1.3.1/CHANGELOG.md)
+          NOTES
+          app/scripts/release.sh --dry-run --notes "$RUNNER_TEMP/highlights.md"
+          set -euo pipefail
+          archive=app/dist/Notero-1.3.1.zip
+          target=$(mktemp -d)
+          ditto -x -k "$archive" "$target"
+          bundle="$target/Notero.app"
+          plist="$bundle/Contents/Info.plist"
+          plutil -lint "$plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = 1.3.1
+          test "$(plutil -extract CFBundleVersion raw "$plist")" = "$(git rev-list --count HEAD)"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = local.notero
+          test -x "$bundle/Contents/MacOS/Notero"
+          lipo "$bundle/Contents/MacOS/Notero" -verify_arch arm64
+          codesign --verify --deep --strict --verbose=2 "$bundle"
+          cmp app/Notero.app/Contents/MacOS/Notero "$bundle/Contents/MacOS/Notero"
+          unzip -tq "$archive"
+          (cd app/dist && shasum -a 256 Notero-1.3.1.zip > Notero-1.3.1.zip.sha256 && shasum -a 256 -c Notero-1.3.1.zip.sha256)
+          rm -rf "$target"
+          sed 's/ This is the app.s only network request.//; s/For the first launch, right-click Notero → Open. The app is not Developer ID signed, so macOS may block a normal double-click./Open Notero. If macOS blocks the first launch, review the notice in System Settings → Privacy and Security./' app/.build/release-tools/notes.md > app/dist/notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: app/dist/
+          if-no-files-found: error
+          retention-days: 2
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+      - name: Publish the verified ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c Notero-1.3.1.zip.sha256
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$RELEASE_SHA"
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_SHA" --jq .commit.tree.sha)" = "62d446447df49b6c2cb9fca62bdb0d27b851f64e"
+          gh release create "$RELEASE_TAG" --target "$RELEASE_SHA" --title "Notero 1.3.1" --notes-file notes.md Notero-1.3.1.zip Notero-1.3.1.zip.sha256
+          gh release view "$RELEASE_TAG" --json url,assets,isDraft,isPrerelease
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$RELEASE_SHA"
+          mkdir verify
+          gh release download "$RELEASE_TAG" --dir verify
+          (cd verify && sha256sum -c Notero-1.3.1.zip.sha256)
