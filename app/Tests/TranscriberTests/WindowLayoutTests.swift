@@ -16,7 +16,10 @@ final class WindowLayoutTests: XCTestCase {
         settings.hasSeenWelcome = true
         let store = try StoreContainer.ephemeral()
         let state = AppState(container: store, settings: settings)
-        defer { state.pump?.cancel() }
+        defer {
+            state.pump?.cancel()
+            state.pump = nil
+        }
         let meeting = try RecordingStore.create(kind: .meeting, title: "Review", in: store.mainContext)
         meeting.status = .completed
         state.route = .recording(meeting.id)
@@ -34,7 +37,10 @@ final class WindowLayoutTests: XCTestCase {
         window.toolbar = NSToolbar(identifier: "test")
         window.contentViewController = host
         window.orderBack(nil)
-        defer { window.orderOut(nil) }
+        defer {
+            window.orderOut(nil)
+            window.contentViewController = nil
+        }
 
         for (width, height) in [(1180, 720), (900, 540), (1180, 600)] {
             window.setContentSize(NSSize(width: width, height: height))
