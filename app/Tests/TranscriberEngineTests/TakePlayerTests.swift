@@ -11,7 +11,7 @@ final class TakePlayerTests: XCTestCase {
         XCTAssertEqual(buffer.format.channelCount, 1)
         XCTAssertEqual(buffer.frameLength, 3)
         let samples = try XCTUnwrap(buffer.floatChannelData?[0])
-        XCTAssertEqual(Array(UnsafeBufferPointer(start: samples, count: 3)), [-1, 0, 32767.0 / 32768.0])
+        XCTAssertEqual(Array(UnsafeBufferPointer(start: samples, count: 3)), [-1, 0, Float(Int16.max) / 32_768])
     }
 
     func testIncompleteSampleHasNoPlayableFrames() {
