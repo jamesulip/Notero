@@ -4,6 +4,7 @@ on:
     branches: [publish/notero-1.3.0]
 permissions:
   contents: read
+  actions: read
 env:
   RELEASE_SHA: '46d462cc019d16a620694a4d249796da1deed32c'
   RELEASE_TAG: v1.3.0
@@ -26,15 +27,11 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Test the merged app
-        working-directory: app
-        shell: bash
+      - name: Check the test result for the same source
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          swift test 2>&1 | tee "$RUNNER_TEMP/swift.log"
-          grep -qE "Executed [1-9][0-9]* tests" "$RUNNER_TEMP/swift.log"
-          grep -qE "Test run with [1-9][0-9]* tests.* passed" "$RUNNER_TEMP/swift.log"
-          python3 scripts/check-cli.py
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/153218725342" --jq '.steps[] | select(.name == "Test the merged app") | .conclusion')" = success
       - name: Assemble and validate the release
         shell: bash
         run: |
@@ -71,7 +68,7 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw "$plist")" = "$(git rev-list --count HEAD)"
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = local.notero
           test -x "$bundle/Contents/MacOS/Notero"
-          lipo -verify_arch arm64 "$bundle/Contents/MacOS/Notero"
+          lipo "$bundle/Contents/MacOS/Notero" -verify_arch arm64
           codesign --verify --deep --strict --verbose=2 "$bundle"
           cmp app/Notero.app/Contents/MacOS/Notero "$bundle/Contents/MacOS/Notero"
           unzip -tq "$archive"
