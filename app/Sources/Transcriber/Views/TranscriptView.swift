@@ -208,7 +208,7 @@ struct TranscriptView: View {
     private var scroller: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(blocks) { block in
                         if editingBlockId == block.id {
                             TranscriptBlockEditor(
@@ -232,7 +232,8 @@ struct TranscriptView: View {
                         }
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 16)
                 // A transcript is prose, and prose set the full width of a
                 // 2560pt window is a wall. The column caps at a readable
                 // measure and centres; narrow windows are unaffected.
@@ -264,11 +265,11 @@ struct TranscriptView: View {
                     } label: {
                         Label("Follow the playback", systemImage: "arrow.down.to.line")
                             .font(.caption.weight(.medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 4)
                     }
-                    .buttonStyle(.plain)
-                    .background(Capsule().fill(.regularMaterial).shadow(radius: 4, y: 1))
+                    .actionButton()
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .padding(.bottom, 14)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -593,61 +594,51 @@ struct TranscriptBlockRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Button {
-                    state.seek(to: block.startMs, in: recording)
-                } label: {
-                    Text(state.timestamp(ms: block.startMs, in: recording))
-                        .font(.system(.caption, design: .monospaced))
-                        .monospacedDigit()
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(isPlaying ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
-                .help(state.settings.clockTimestamps
-                      ? TimeFormat.short(ms: block.startMs)
-                      : TimeFormat.timeOfDay(ms: block.startMs, start: recording.createdAt))
-
-                if let speakerName {
-                    SpeakerBadge(name: speakerName, color: speakerColor)
-                    Text(speakerName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(speakerColor)
-                }
+        HStack(alignment: .top, spacing: 11) {
+            if let speakerName {
+                SpeakerBadge(name: speakerName, color: speakerColor, compact: false)
             }
-
-            // Not selectable. With selection on, a double-click on the words
-            // selected a word instead of opening the editor, and a right-click
-            // on them showed the text menu of macOS instead of the turn's
-            // menu: the gestures worked only on the time and the speaker name.
-            // The turn's menu has Copy, and the editor has the text.
-            Group {
-                if highlights.isEmpty {
-                    Text(block.text)
-                } else {
-                    HighlightedText(text: block.text, highlights: highlights)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let speakerName {
+                        Text(speakerName)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .help(speakerName)
+                        Spacer(minLength: 0)
+                    }
+                    timestamp
                 }
+
+                // Keep the row gestures for editing and the context menu.
+                // The editor supports text selection.
+                Group {
+                    if highlights.isEmpty {
+                        Text(block.text)
+                    } else {
+                        HighlightedText(text: block.text, highlights: highlights)
+                    }
+                }
+                .font(.system(size: 15))
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(10)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(fill)
-        }
+        .background(fill, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             if isCurrentHit {
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.yellow.opacity(0.8), lineWidth: 1.5)
             }
         }
         .overlay(alignment: .leading) {
             if isPlaying {
-                RoundedRectangle(cornerRadius: 1.5)
+                Capsule()
                     .fill(Color.accentColor)
                     .frame(width: 3)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 12)
             }
         }
         .contentShape(Rectangle())
@@ -707,6 +698,22 @@ struct TranscriptBlockRow: View {
         }
     }
 
+    private var timestamp: some View {
+        Button {
+            state.seek(to: block.startMs, in: recording)
+        } label: {
+            Text(state.timestamp(ms: block.startMs, in: recording))
+                .font(.system(.callout, design: .monospaced))
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isPlaying ? Color.accentColor : .secondary)
+        .accessibilityHint("Jump to this point in the recording")
+        .help(state.settings.clockTimestamps
+              ? TimeFormat.short(ms: block.startMs)
+              : TimeFormat.timeOfDay(ms: block.startMs, start: recording.createdAt))
+    }
+
     private var fill: Color {
         if isSelected { return Color.accentColor.opacity(0.14) }
         if isCurrentHit { return Color.yellow.opacity(0.10) }
@@ -762,19 +769,18 @@ struct TranscriptBlockRow: View {
     }
 }
 
-/// Initials in the speaker's colour. A second cue beside the coloured name,
-/// for readers who do not separate eight hues at a glance and for rooms with
-/// more voices than the palette has colours.
+/// Initials distinguish speakers even when the palette repeats.
 struct SpeakerBadge: View {
     let name: String
     let color: Color
+    var compact = true
 
     var body: some View {
         Text(SpeakerLabel.initials(for: name))
-            .font(.system(size: 8, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(width: 16, height: 16)
-            .background(Circle().fill(color))
+            .font(.system(size: compact ? 8 : 12, weight: .bold, design: .rounded))
+            .foregroundStyle(color)
+            .frame(width: compact ? 16 : 32, height: compact ? 16 : 32)
+            .background(color.opacity(0.14), in: Circle())
             .accessibilityHidden(true)
     }
 }

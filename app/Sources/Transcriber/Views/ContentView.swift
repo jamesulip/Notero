@@ -258,14 +258,16 @@ struct ContentView: View {
             }
         }
 
-        ToolbarItem(placement: .automatic) {
-            Button {
-                state.route = .search
-                state.focusSearch = true
-            } label: {
-                Label("Search", systemImage: "magnifyingglass")
+        if state.route != .search {
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    state.route = .search
+                    state.focusSearch = true
+                } label: {
+                    Label("Search", systemImage: "magnifyingglass")
+                }
+                .help("Search all recordings (⇧⌘F)")
             }
-            .help("Search all recordings (⌘F)")
         }
     }
 

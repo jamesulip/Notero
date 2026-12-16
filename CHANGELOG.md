@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 1.3.0 — 2026-12-16
+
+### Recording and playback
+
+- The SwiftUI sidebar, recording screen, transcript and search views now put recording
+  status, speaker labels and playback actions closer to the work they control.
+  Buttons use glass styles on macOS 26 and bordered styles on earlier supported versions.
+- Recording and metadata writes have additional safeguards. Live transcription
+  preserves word order when it commits a partial sentence. The browser recorder
+  drains its remaining audio when recording stops.
+
+### Tagalog and English
+
+- Select **Tagalog + English** in Settings → General to switch languages between
+  stretches of speech. **Tagalog / Taglish** remains the default for frequent
+  switches within a sentence.
+- Bilingual recognition reuses matching encoder results within a window. On an
+  M2 Pro, [seven real recordings](eval/ASR-SPEED.md) took 20.7% less time to
+  decode. We kept this optimization off in default mode after a trial showed
+  more word errors. Retries now share the original audio buffer.
+- Accurate speaker detection keeps shorter replies, separates speaker profiles
+  across audio sources and recovers more [overlapping speech](eval/OVERLAP.md).
+  It can also mark extra overlap, especially in noisy conversations.
+
 ### Export
 
 - **Export and Copy write the transcript revision on screen.** With an earlier revision open
