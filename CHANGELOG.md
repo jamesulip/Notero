@@ -9,6 +9,8 @@
   and transcript scroll independently within the available space.
 - If you have the inspector open, narrowing the window temporarily hides it.
   Widening the window brings it back without changing your preference.
+- Opening Notero no longer sets up microphone-test playback. If there is no
+  audio output, the app tells you when you try to play a test recording.
 
 ## 1.3.0 — 2026-12-16
 
