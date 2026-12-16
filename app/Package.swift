@@ -76,6 +76,11 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
+            name: "TranscriberTests",
+            dependencies: ["Transcriber", "TranscriberStore"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
             name: "TranscriberCoreTests",
             dependencies: ["TranscriberCore"],
             swiftSettings: [.swiftLanguageMode(.v6)]

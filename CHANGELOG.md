@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.3.1 — 2026-12-16
+
+- The sidebar filters, transcript header and playback controls stay in view
+  when the workspace tries to grow taller than the window. The recording list
+  and transcript scroll independently within the available space.
+- If you have the inspector open, narrowing the window temporarily hides it.
+  Widening the window brings it back without changing your preference.
+
 ## 1.3.0 — 2026-12-16
 
 ### Recording and playback

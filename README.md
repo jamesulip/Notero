@@ -5,7 +5,7 @@ Notero is a native SwiftUI app for Apple silicon. Speech recognition and speaker
 identification run locally. You don’t need an account, API key or server.
 
 [Download for macOS](https://github.com/jamesulip/Notero/releases/latest) ·
-[User guide](docs/USAGE.md) · [What’s new in 1.3.0](CHANGELOG.md) ·
+[User guide](docs/USAGE.md) · [What’s new in 1.3.1](CHANGELOG.md) ·
 [Build from source](#build-from-source)
 
 <picture>

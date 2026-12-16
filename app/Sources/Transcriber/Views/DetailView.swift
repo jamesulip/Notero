@@ -359,7 +359,11 @@ struct RecordingDetailView: View {
         // keeps the transcript whole; widening the window brings it back.
         .inspector(isPresented: Binding(
             get: { inspectorWanted && state.hasRoomForInspector },
-            set: { showInspector = $0 }
+            set: { shown in
+                // SwiftUI also writes false when we fold the inspector on resize.
+                guard state.hasRoomForInspector else { return }
+                showInspector = shown
+            }
         )) {
             VStack(spacing: 0) {
                 Picker("", selection: $inspector) {

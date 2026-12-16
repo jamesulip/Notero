@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     /// What the user last chose while there was room, restored on widening.
     @State private var wideVisibility = NavigationSplitViewVisibility.all
+    @State private var contentHeight: CGFloat?
     @State private var showWelcome = false
     /// A drag is over the window. The whole window says "drop here" while it
     /// is, because a drop target that gives no sign is a drop target nobody
@@ -19,6 +20,11 @@ struct ContentView: View {
 
     var body: some View {
         splitView
+            // An oversized split view is centered in the window, taking the
+            // headers and player offscreen. Keep all columns in the usable
+            // height and let their lists and transcript scroll independently.
+            .frame(minHeight: 0, maxHeight: contentHeight ?? .infinity)
+            .frame(maxHeight: .infinity)
             // Up on every launch until a button answers it. An overlay, not a
             // pane in the detail column and not a sheet: as a pane it took the
             // split view's layout with it (see WelcomeCard), and a sheet cannot
@@ -32,10 +38,10 @@ struct ContentView: View {
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .background {
-                // The window's width, not the split view's: an overflowing
-                // split view never reports a smaller size, so the fold below
-                // would never happen.
-                WindowWidthReader { width in state.contentWidth = width }
+                WindowSizeReader { size in
+                    if state.contentWidth != size.width { state.contentWidth = size.width }
+                    contentHeight = size.height
+                }
             }
             // Narrow: fold the sidebar rather than let the split view overflow.
             // The user can still open it from the toolbar; that choice holds
