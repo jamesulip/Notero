@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,114 +71,102 @@ class Store:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(SCHEMA)
-        self._conn.commit()
-        self._lock = asyncio.Lock()
+        # Cancellation of to_thread does not stop its worker. Lock inside
+        # the worker so no other operation can join its SQLite transaction.
+        self._lock = threading.Lock()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            self._conn.close()
 
     # -- writes ------------------------------------------------------------
 
+    def _write(self, sql: str, rows) -> None:
+        with self._lock, self._conn:
+            self._conn.executemany(sql, rows)
+
     async def create_session(self, session_id: str, language: str,
                              prompt: str | None, audio_path: str | None) -> None:
-        async with self._lock:
-            await asyncio.to_thread(self._create_session, session_id, language,
-                                    prompt, audio_path)
-
-    def _create_session(self, session_id, language, prompt, audio_path) -> None:
-        self._conn.execute(
+        await asyncio.to_thread(
+            self._write,
             "INSERT OR IGNORE INTO sessions (id, started_at, language, prompt, audio_path)"
             " VALUES (?,?,?,?,?)",
-            (session_id, _now(), language, prompt, audio_path),
+            [(session_id, _now(), language, prompt, audio_path)],
         )
-        self._conn.commit()
 
     async def add_segment(self, session_id: str, segment_id: int, start_ms: int,
                           end_ms: int, text: str) -> None:
-        async with self._lock:
-            await asyncio.to_thread(self._add_segment, session_id, segment_id,
-                                    start_ms, end_ms, text)
-
-    def _add_segment(self, session_id, segment_id, start_ms, end_ms, text) -> None:
-        self._conn.execute(
-            "INSERT OR REPLACE INTO segments"
-            " (session_id, id, start_ms, end_ms, text, committed_at)"
+        await asyncio.to_thread(
+            self._write,
+            "INSERT INTO segments (session_id, id, start_ms, end_ms, text, committed_at)"
             " VALUES (?,?,?,?,?,?)",
-            (session_id, segment_id, start_ms, end_ms, text, _now()),
+            [(session_id, segment_id, start_ms, end_ms, text, _now())],
         )
-        self._conn.commit()
 
     async def finish_session(self, session_id: str, duration_ms: int) -> None:
-        async with self._lock:
-            await asyncio.to_thread(self._finish_session, session_id, duration_ms)
-
-    def _finish_session(self, session_id, duration_ms) -> None:
-        self._conn.execute(
-            "UPDATE sessions SET ended_at=?, duration_ms=? WHERE id=?",
-            (_now(), duration_ms, session_id),
+        await asyncio.to_thread(
+            self._write, "UPDATE sessions SET ended_at=?, duration_ms=? WHERE id=?",
+            [(_now(), duration_ms, session_id)],
         )
-        self._conn.commit()
 
     async def set_clean_text(self, session_id: str, segment_id: int,
                              clean: str | None) -> None:
-        async with self._lock:
-            await asyncio.to_thread(self._set_clean_text, session_id, segment_id, clean)
+        await self.set_clean_texts(session_id, {segment_id: clean})
 
-    def _set_clean_text(self, session_id, segment_id, clean) -> None:
-        self._conn.execute(
-            "UPDATE segments SET text_clean=? WHERE session_id=? AND id=?",
-            (clean, session_id, segment_id),
-        )
-        self._conn.commit()
+    async def set_clean_texts(self, session_id: str, updates: dict[int, str | None]) -> None:
+        if updates:
+            await asyncio.to_thread(
+                self._write,
+                "UPDATE segments SET text_clean=? WHERE session_id=? AND id=?",
+                ((text, session_id, sid) for sid, text in updates.items()),
+            )
 
     async def set_speaker(self, session_id: str, segment_id: int, speaker: str) -> None:
         """Phase 6 hook. Unused until diarization lands."""
-        async with self._lock:
-            await asyncio.to_thread(self._set_speaker, session_id, segment_id, speaker)
-
-    def _set_speaker(self, session_id, segment_id, speaker) -> None:
-        self._conn.execute(
+        await asyncio.to_thread(
+            self._write,
             "UPDATE segments SET speaker_id=? WHERE session_id=? AND id=?",
-            (speaker, session_id, segment_id),
+            [(speaker, session_id, segment_id)],
         )
-        self._conn.commit()
 
     async def delete_session(self, session_id: str) -> str | None:
         """Removes a session and its segments. Returns its audio path, if any."""
-        async with self._lock:
-            return await asyncio.to_thread(self._delete_session, session_id)
+        return await asyncio.to_thread(self._delete_session, session_id)
 
     def _delete_session(self, session_id) -> str | None:
-        row = self._conn.execute(
-            "SELECT audio_path FROM sessions WHERE id=?", (session_id,)
-        ).fetchone()
-        self._conn.execute("DELETE FROM segments WHERE session_id=?", (session_id,))
-        self._conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
-        self._conn.commit()
-        return row["audio_path"] if row else None
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT audio_path FROM sessions WHERE id=?", (session_id,)
+            ).fetchone()
+            self._conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+            return row["audio_path"] if row else None
 
     # -- reads -------------------------------------------------------------
 
+    def _read(self, sql: str, params=()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, params).fetchall()
+
     def list_sessions(self) -> list[dict]:
-        rows = self._conn.execute(
+        rows = self._read(
             "SELECT s.*, (SELECT COUNT(*) FROM segments g WHERE g.session_id=s.id)"
             " AS segment_count FROM sessions s ORDER BY s.started_at DESC"
-        ).fetchall()
+        )
         return [dict(r) for r in rows]
 
     def get_session(self, session_id: str) -> dict | None:
-        row = self._conn.execute(
+        rows = self._read(
             "SELECT * FROM sessions WHERE id=?", (session_id,)
-        ).fetchone()
-        return dict(row) if row else None
+        )
+        return dict(rows[0]) if rows else None
 
     def get_segments(self, session_id: str) -> list[SegmentRow]:
-        rows = self._conn.execute(
+        rows = self._read(
             "SELECT id, start_ms, end_ms, text, text_clean, speaker_id"
             " FROM segments WHERE session_id=? ORDER BY start_ms, id",
             (session_id,),
-        ).fetchall()
-        return [SegmentRow(**dict(r)) for r in rows]
+        )
+        return [SegmentRow(*r) for r in rows]
 
     def sessions_older_than(self, days: int) -> list[dict]:
         cutoff = datetime.now(timezone.utc).timestamp() - days * 86400

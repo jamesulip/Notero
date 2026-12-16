@@ -61,6 +61,7 @@
   <span>state <b id="s-mean">—</b></span>
   <span>capture <b id="s-rate">—</b></span>
   <span id="s-msg"></span>
+  <span id="audio-loss" role="alert" class="err"></span>
 </div>
 
 <script type="module">
@@ -75,7 +76,14 @@ let chunks = 0, sentBytes = 0;
 // dedupe by segment id, so the server can safely replay its segment tail.
 const BUFFER_LIMIT = 30 * 16000 * 2;   // 30 s of PCM16 @ 16 kHz
 let sessionId = null, lastSegmentId = 0, seenIds = new Set();
-let backlog = [], backlogBytes = 0, reconnectDelay = 500, reconnecting = false;
+let backlog = [], backlogBytes = 0, lostBytes = 0;
+let reconnectDelay = 500, reconnectTimer, connecting;
+
+function reportLoss(bytes) {
+  lostBytes += bytes;
+  $('audio-loss').textContent = lostBytes
+    ? `${(lostBytes / 32000).toFixed(1)}s of buffered audio lost` : '';
+}
 
 function setState(text, bad = false) {
   $('state').textContent = text;
@@ -116,11 +124,12 @@ async function start() {
 
   sessionId = crypto.randomUUID().slice(0, 12);
   lastSegmentId = 0; seenIds = new Set();
-  backlog = []; backlogBytes = 0; reconnectDelay = 500;
+  lostBytes = 0; reportLoss(0);
   await connect();
 
   node = new AudioWorkletNode(ctx, 'pcm-worklet');
   node.port.onmessage = ({ data }) => {
+    if (!data.pcm) return;
     $('meter').firstElementChild.style.width =
       Math.min(100, Math.round(data.peak * 140)) + '%';
     sentBytes += data.pcm.byteLength;
@@ -132,8 +141,12 @@ async function start() {
       // which desyncs SRT exports against the archived audio.
       backlog.push(data.pcm);
       backlogBytes += data.pcm.byteLength;
-      while (backlogBytes > BUFFER_LIMIT) backlogBytes -= backlog.shift().byteLength;
-      msg(`offline — buffering ${(backlogBytes / 32000).toFixed(0)}s`, true);
+      while (backlogBytes > BUFFER_LIMIT) {
+        const bytes = backlog.shift().byteLength;
+        backlogBytes -= bytes;
+        reportLoss(bytes);
+      }
+      if (running) msg(`offline — buffering ${(backlogBytes / 32000).toFixed(0)}s`, true);
     }
   };
   ctx.createMediaStreamSource(stream).connect(node);
@@ -148,44 +161,75 @@ async function start() {
   msg('');
 }
 
+function waitForStatus(socket, state, timeout) {
+  let timer;
+  return new Promise((resolve, reject) => {
+    const failed = () => reject(new Error(`Server did not confirm ${state}.`));
+    timer = setTimeout(failed, timeout);
+    socket.onclose = socket.onerror = failed;
+    socket.onmessage = ({ data }) => {
+      const m = JSON.parse(data);
+      if (m.type === 'error' && state === 'listening') {
+        const error = new Error(`${m.code}: ${m.message}`);
+        error.permanent = !['session_busy', 'at_capacity', 'model_switching'].includes(m.code);
+        reject(error);
+      } else {
+        onServerMessage(m);
+        if (m.type === 'status' && m.state === state) resolve();
+      }
+    };
+  }).finally(() => clearTimeout(timer));
+}
+
 async function connect() {
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.binaryType = 'arraybuffer';
-  await new Promise((res, rej) => {
-    ws.onopen = res;
-    ws.onerror = () => rej(new Error('websocket failed'));
-  });
-  ws.onmessage = onServerMessage;
-  ws.onclose = () => { if (running) scheduleReconnect(); };
-  ws.send(JSON.stringify({
+  // Buffer until admission succeeds. An open socket can still be refused.
+  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  socket.onopen = () => socket.send(JSON.stringify({
     type: 'start', language: langSel.value,
     session_id: sessionId, last_segment_id: lastSegmentId,
   }));
-  // Flush whatever accumulated while we were away, in order.
-  for (const buf of backlog) ws.send(buf);
+  try {
+    await waitForStatus(socket, 'listening', 10000);
+  } catch (error) {
+    socket.close();
+    throw error;
+  }
+  ws = socket;
+  socket.onerror = null;
+  socket.onmessage = ({ data }) => onServerMessage(JSON.parse(data));
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    ws = null;
+    if (running) scheduleReconnect();
+  };
+  for (const buf of backlog) socket.send(buf);
   backlog = []; backlogBytes = 0;
   reconnectDelay = 500;
   msg('');
 }
 
 function scheduleReconnect() {
-  if (!running || reconnecting) return;
-  reconnecting = true;
   setState('reconnecting', true);
-  setTimeout(async () => {
-    reconnecting = false;
+  reconnectTimer = setTimeout(async () => {
     if (!running) return;
     try {
-      await connect();
-    } catch {
+      connecting = connect();
+      await connecting;
+    } catch (error) {
+      if (!running) return;
+      if (error.permanent) {
+        msg(error.message, true);
+        return stop(false);
+      }
       reconnectDelay = Math.min(reconnectDelay * 2, 10000);
       scheduleReconnect();
+    } finally {
+      connecting = null;
     }
   }, reconnectDelay);
 }
 
-function onServerMessage({ data }) {
-  const m = JSON.parse(data);
+function onServerMessage(m) {
   if (m.type === 'status') {
     setState(m.state);
     $('s-mean').textContent = m.state;
@@ -210,21 +254,52 @@ function onServerMessage({ data }) {
   }
 }
 
-async function stop() {
+async function stop(retry = true) {
   running = false;
-  modelSel.disabled = false;
-  langSel.disabled = false;
-  backlog = []; backlogBytes = 0;
-  goBtn.textContent = 'Start';
-  muteBtn.disabled = true;
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'stop' }));
-  }
-  node?.disconnect();
+  clearTimeout(reconnectTimer);
+  goBtn.disabled = muteBtn.disabled = true;
   stream?.getTracks().forEach((t) => t.stop());
-  await ctx?.close();
-  setTimeout(() => ws?.close(), 500);
-  ws = null; ctx = null; node = null; stream = null;
+  if (node) {
+    // Drain the final partial worklet frame. Older cached worklets lack this
+    // acknowledgment, so they must not prevent the session from closing.
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 500);
+      node.port.addEventListener('message', ({ data }) => {
+        if (data.type === 'flushed') {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      node.port.postMessage({ type: 'flush' });
+    });
+    node.port.onmessage = null;
+    node.disconnect();
+  }
+  if (ctx && ctx.state !== 'closed') await ctx.close();
+  ctx = node = stream = null;
+  if (connecting) await connecting.catch(() => {});
+  if (retry && !ws) {
+    try { await connect(); } catch (error) { msg(error.message, true); }
+  }
+  if (backlogBytes) reportLoss(backlogBytes);
+  backlog = []; backlogBytes = 0;
+  const socket = ws;
+  if (socket?.readyState === WebSocket.OPEN) {
+    setState('finishing');
+    // Stop can still produce finals. Wait for idle before closing this socket.
+    socket.send(JSON.stringify({ type: 'stop' }));
+    try { await waitForStatus(socket, 'idle', 30000); }
+    catch (error) { msg(error.message, true); }
+  }
+  if (socket) {
+    socket.onmessage = socket.onclose = socket.onerror = null;
+    socket.close();
+  }
+  ws = null;
+  muted = false;
+  goBtn.disabled = modelSel.disabled = langSel.disabled = false;
+  goBtn.textContent = 'Start';
+  muteBtn.textContent = 'Mute';
   $('meter').firstElementChild.style.width = '0%';
   setState('idle');
 }
@@ -324,7 +399,18 @@ modelSel.onchange = async () => {
 
 loadModels();
 
-goBtn.onclick = () => (running ? stop() : start().catch((e) => msg(e.message, true)));
+goBtn.onclick = async () => {
+  if (running) return stop();
+  goBtn.disabled = true;
+  try {
+    await start();
+  } catch (error) {
+    await stop(false);
+    msg(error.message, true);
+  } finally {
+    goBtn.disabled = false;
+  }
+};
 muteBtn.onclick = () => {
   muted = !muted;
   muteBtn.textContent = muted ? 'Unmute' : 'Mute';

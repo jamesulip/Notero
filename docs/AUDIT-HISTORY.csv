@@ -1,0 +1,206 @@
+commit,reachable_from_05c27e6,subject,category,files_changed,test_files_touched,related_evidence_or_limit
+13529ded95af,yes,"Scaffold repo, record build plan and verified environment findings","source, tooling or configuration",9,0,Historical guidance or reporting. No separate behavioural property identified
+053c72021fb8,yes,"Phase 1: WhisperKit sidecar, FastAPI WS orchestrator, capture client, bench and scorer","source, tooling or configuration",13,0,"test_protocol, test_session, test_commit, test_scheduler, test_persistence, test_cleanup"
+e4ab8eb905d4,yes,Add WS protocol tests and reproducible synthetic RTF fixture,"source, tooling or configuration",3,1,"test_protocol, test_session, test_commit, test_scheduler, test_persistence, test_cleanup"
+77efc4a10961,yes,Surface dropped decode windows instead of losing them silently,"source, tooling or configuration",3,0,"test_protocol, test_session, test_commit, test_scheduler, test_persistence, test_cleanup"
+56ea2127393f,yes,"Record Phase 1 findings: model-ID trap, silent decode drops, concurrency ceiling","source, tooling or configuration",2,0,Historical guidance or reporting. No separate behavioural property identified
+ee8191b3e42d,yes,Update README status for Phase 1 completion,"documentation, data or metadata",1,0,
+a65c256b8cb0,yes,"Phase 2: ring buffer, Silero VAD, LocalAgreement-2 commit","source, tooling or configuration",12,3,"test_protocol, test_session, test_commit, test_scheduler, test_persistence, test_cleanup"
+341dab2dc4cf,yes,"Phases 3-5: persistence, exports, reconnect/resume, scheduler, cleanup","source, tooling or configuration",29,6,"test_protocol, test_session, test_commit, test_scheduler, test_persistence, test_cleanup"
+e7b9e455525d,yes,"Add native macOS app: SwiftUI, SwiftData, WhisperKit, local diarization","source, tooling or configuration",75,13,UI integration and manual device verification remain
+6837fd3eb94d,no,eval: add a real meeting clip and stop committing reference transcripts,"documentation, data or metadata",3,0,Outside the checked-out main history
+de688635217a,no,fix: singular/plural in the dropped-window warning,"source, tooling or configuration",1,0,Branch-only warning grammar. No active property added
+c5d47d035782,no,feat: draft meeting minutes with Claude (experimental),"source, tooling or configuration",9,1,Outside the checked-out main history
+27c72a70621d,yes,"1.0.1: recover interrupted recordings, mic permission row, transcript info bar","source, tooling or configuration",22,3,"RecoveryTests, AudioPropertyTests, WorkingCopyRetentionTests, LaneWorkingCopyTests"
+68fc64da6823,yes,"Progressive transcript: segments land per decoded window, with time remaining","source, tooling or configuration",15,3,"TranscriptWriterSafetyTests, TranscriptWriterTests, WriterOffMainTests, QueryViewRefreshTests"
+f205bca52e74,yes,"Re-run by tier, speakers-again, short-take prompt, multi-delete, Needs Attention","source, tooling or configuration",7,1,UI integration and manual device verification remain
+3a0056e27678,yes,"Speaker merge and reassignment, talk-time roster, soft head-count for diarization","source, tooling or configuration",14,2,"SpeakerIdentityRegressionTests, SpeakerCarryOverTests, SpeakerMatchingTests, StoreTests"
+a65e48720936,yes,Transcript pane: keep focus for the space bar without drawing the focus ring,"source, tooling or configuration",1,0,Manual or build verification remains
+5e74432105d7,yes,"Transcript editing, find in transcript, follow playback, revision viewing","source, tooling or configuration",10,2,"StoreTests, ExportTests, ReferenceSetTests. UI actions require Xcode"
+eba2ad88d84f,yes,Changelog and plan status for 1.3 and 1.6,"documentation, data or metadata",2,0,
+2d0b9dc7e789,yes,Settings as resizable panes; model download and removal; record-only mode wired,"source, tooling or configuration",8,1,UI integration and manual device verification remain
+87b29266be37,yes,Changelog and plan status for 2.1,"documentation, data or metadata",2,0,
+bccc7bb94552,yes,"Sidebar rename and Active filter, duplicate-import check, Markdown minutes, export filters, stored warnings, quieter failures","source, tooling or configuration",16,2,UI integration and manual device verification remain
+a5cf366525f6,yes,"Inspector workspace with counts and quick-add, speaker badges, turn and speed keys, time-of-day stamps, bookmark tooltips, first-run card","source, tooling or configuration",12,1,UI integration and manual device verification remain
+4a18169d8c86,yes,"Hygiene: CI workflow, screenshot harness, versioned build, AppState split","source, tooling or configuration",14,0,"Packaging, update removal or release workflow. Signing not verified"
+a7020833587d,yes,Show download progress when a model has to arrive before a recording or job,"source, tooling or configuration",6,0,UI integration and manual device verification remain
+16fe13fd7731,yes,"Ignore private recordings and transcripts, declare the missing dependencies","source, tooling or configuration",5,0,Manual or build verification remains
+1a18d17da502,yes,Remove dead code and correct the comments that had gone stale,"source, tooling or configuration",26,1,Maintenance or comments. Covered indirectly by builds and suites
+dfea883016be,yes,Say what went wrong instead of trapping or exiting 0,"source, tooling or configuration",5,0,"check-cli.py, TimelinePropertyTests. Signing and storage fallback need macOS integration"
+381ff0111c28,yes,"CI: catch swift-testing failures, and run the server suite at all","source, tooling or configuration",2,0,App and server workflow gates. Remote CI not exercised
+610f108b6410,yes,"Docs for a public reader, and frame docs/ as the design history it is","documentation, data or metadata",8,0,
+6160bafb3697,yes,Keep sidebar rows out from under the window controls,"source, tooling or configuration",1,0,Manual or build verification remains
+6bcf7b877c28,yes,Speed up long-file transcription,"source, tooling or configuration",20,3,"PipelineDeterministicRetryTests, PipelineTests"
+4e62870fbe0c,yes,Merge pull request #2 from jamesulip/codex/transcription-performance,merge,88,12,See constituent commits
+73f4531a4c64,yes,"Add the self-update feature, rename the app to Notero, and add the MIT licence","source, tooling or configuration",65,9,"Packaging, update removal or release workflow. Signing not verified"
+db2f94f004e5,yes,Remove the self-update feature,"source, tooling or configuration",14,1,"Packaging, update removal or release workflow. Signing not verified"
+ec21c5b177b7,yes,Stop claiming an accuracy that nothing here measured,"source, tooling or configuration",4,1,Historical guidance or reporting. No separate behavioural property identified
+cf55e3521939,yes,"Documentation for a public reader, screenshots, and version 1.0.0","source, tooling or configuration",21,0,Historical guidance or reporting. No separate behavioural property identified
+9ad571351811,yes,"Record this Mac's audio beside the microphone, in two separate lanes","source, tooling or configuration",55,7,"CaptureTimelineTests, GapFillTests, LaneCaptureTests, ArchiveCloseTests"
+b2c9539b97e3,yes,"Limit the remote lane, carry on when the microphone changes, version 1.0.1","source, tooling or configuration",19,2,"CaptureTimelineTests, GapFillTests, LaneCaptureTests, ArchiveCloseTests"
+bb8e238fa7c6,yes,Put the install steps in front of the release notes,"source, tooling or configuration",2,0,Historical guidance or reporting. No separate behavioural property identified
+82e066e4b2d3,yes,Let the release script take short notes for the page,"source, tooling or configuration",2,0,"Packaging, update removal or release workflow. Signing not verified"
+05dd8e158b4a,yes,Add the demo video the README already linked,"documentation, data or metadata",2,0,
+2b0e9c21ff72,yes,Show the demo as a picture that plays the video,"documentation, data or metadata",2,0,
+bafd76382779,yes,Play the demo inline in the README,"documentation, data or metadata",2,0,
+ce011cbf1786,yes,Drop a room line that is the speakers repeating the call,"source, tooling or configuration",7,1,"LaneTranscriptTests, TimelinePropertyTests, BlockLookupTests"
+b02ce935a226,yes,Remove the demo video from the README and the repository,"documentation, data or metadata",2,0,
+cb4271e42208,yes,"Add Simple mode, drop-to-transcribe, fast transcript loads and a pause filter for live text","source, tooling or configuration",40,3,"LaneTranscriptTests, TimelinePropertyTests, BlockLookupTests"
+20dc51956ff9,yes,Add Pause to a live recording,"source, tooling or configuration",12,1,"RingBufferMemoryTests, TimelinePropertyTests, LongSessionSoakTests, CaptureTimelineTests"
+c05a6f7f20c3,yes,Add a menu bar item with global shortcuts,"source, tooling or configuration",8,0,UI integration and manual device verification remain
+ac5b31cb9875,yes,"Transcribe one turn again, and export corrections as references","source, tooling or configuration",22,3,"StoreTests, ExportTests, ReferenceSetTests. UI actions require Xcode"
+e6e037a30cba,no,Isolate the high-frequency SwiftUI dependencies,"source, tooling or configuration",6,0,Outside the checked-out main history
+d9e184c17973,no,One speaker sync and one search index for both sides of the actor seam,"source, tooling or configuration",4,1,Outside the checked-out main history
+70c635708ed3,no,Hand LiveSession one configuration value,"source, tooling or configuration",6,1,Outside the checked-out main history
+dc26ba198cf7,no,Move the job-event reduction into a JobCoordinator in a new TranscriberFlow target,"source, tooling or configuration",12,1,Outside the checked-out main history
+20812f7d096a,no,One display status for a recording,"source, tooling or configuration",7,1,Outside the checked-out main history
+471a4d939c48,no,Make the stop decision a pure StopPlan,"source, tooling or configuration",4,1,Outside the checked-out main history
+567746d62b3e,no,"Stop the views reaching through AppState for the mode, the session and the player","source, tooling or configuration",18,0,Outside the checked-out main history
+d1fb76e96b34,yes,Split ContentView.body so the CI compiler can type-check it,"source, tooling or configuration",1,0,Manual or build verification remains
+a637e3fdef4e,no,Merge branch 'feature/simple-mode-pause-menubar-range' into refactor/swiftui-architecture,merge,1,0,See constituent commits
+2dd6f0706729,yes,Merge pull request #3 from jamesulip/feature/simple-mode-pause-menubar-range,merge,55,6,See constituent commits
+6c05675fbe2d,no,Merge pull request #4 from jamesulip/refactor/swiftui-architecture,merge,37,5,See constituent commits
+b45a0e50fe73,no,"Draft the notes from the transcript with an on-device model, behind a review","source, tooling or configuration",26,4,Outside the checked-out main history
+2a1f0bf7d6d6,no,"Draft the notes by themselves after a recording, and never during one","source, tooling or configuration",20,2,Outside the checked-out main history
+72b78fe52bf9,yes,Explain in the README why Notero runs only on Apple silicon,"documentation, data or metadata",1,0,
+1e2497cc3b28,yes,Merge pull request #6 from jamesulip/docs/readme-why-only-mac,merge,1,0,See constituent commits
+e89f5672f698,yes,Call the Accurate tier Best,"source, tooling or configuration",15,3,CatalogueTests. Persisted tier compatibility requires a library migration check
+a25e9164b990,yes,Merge pull request #7 from jamesulip/rename-accurate-tier-to-best,merge,15,3,See constituent commits
+a7f4c02f4ffc,yes,Set the version to 1.1.0,"documentation, data or metadata",2,0,
+9eba824b31df,yes,Let release.sh run under the bash macOS ships,"source, tooling or configuration",1,0,Manual or build verification remains
+ce71b85f9211,yes,Clamp the archive bitrate to what the AAC encoder allows at the capture rate,"source, tooling or configuration",3,1,"CaptureTimelineTests, GapFillTests, LaneCaptureTests, ArchiveCloseTests"
+0e88927f3b83,yes,"Add a microphone test to Settings and the CLI, and start capture off the main thread","source, tooling or configuration",12,0,MicrophoneAccessTests. Device selection and permission prompts require hardware
+addf5f8f9456,yes,Merge pull request #8 from jamesulip/microphone-test,merge,15,1,See constituent commits
+7fdebc735a31,no,Score the benchmark against a human reference and drop the synthetic fixture,"source, tooling or configuration",9,0,Outside the checked-out main history
+a4538b1dbf9d,no,Add CLAUDE.md for project guidelines and architecture overview,"source, tooling or configuration",7,1,Outside the checked-out main history
+a9213ef8ad5b,yes,Stop saving audio before the disk is full instead of crashing,"source, tooling or configuration",12,1,"WavLimitTests, DiskFullTests, StopWhileDiskLowTests, AudioPropertyTests"
+af30deb193b2,yes,Say when the transcript cannot be saved at Stop,"source, tooling or configuration",1,0,"JobLedgerTests, LiveTranscriptPersisterTests, RunMetricsTests"
+af25bb66990f,yes,Keep FluidAudio on patch releases until a minor is chosen,"source, tooling or configuration",1,0,Manual or build verification remains
+aaae08f964ea,yes,Record that WhisperKit 1.1.1 was measured and not adopted,"documentation, data or metadata",2,0,
+74b3a1d2801c,yes,"Report per-decode time, commit latency and memory stages from transcribe","source, tooling or configuration",3,1,"RunMetricsTests, LiveReplayRecorderTests, test_bench_runs, test_residency"
+4077c771b53f,yes,Report Neural Engine memory beside the process footprint,"source, tooling or configuration",3,1,"RunMetricsTests, LiveReplayRecorderTests, test_bench_runs, test_residency"
+d8f85c5c4a71,yes,"Add a repeated, interleaved benchmark harness with an A/B compare","source, tooling or configuration",4,2,"RunMetricsTests, LiveReplayRecorderTests, test_bench_runs, test_residency"
+8bdda2e71dbb,yes,Add an external residency check using footprint(1),"source, tooling or configuration",2,1,"RunMetricsTests, LiveReplayRecorderTests, test_bench_runs, test_residency"
+ea504a0762e9,yes,Write the archive as movie fragments so a killed recording still opens,"source, tooling or configuration",2,1,"ArchiveEarlyKillTests, ArchiveCrashTests, ArchiveCloseTests, AudioPropertyTests"
+32d1e68ebd38,yes,Keep the working copy unless the archive can rebuild it,"source, tooling or configuration",3,1,"RecoveryTests, AudioPropertyTests, WorkingCopyRetentionTests, LaneWorkingCopyTests"
+7a0e7776a857,yes,Hold a quit until the recording is stopped and closed,"source, tooling or configuration",6,2,"QuitGateTests, ArchiveCloseTests, WorkingCopyRetentionTests, AudioPropertyTests"
+29cb0e3214d1,yes,Say what survived an interrupted recording,"source, tooling or configuration",3,1,"RecoveryTests, AudioPropertyTests, WorkingCopyRetentionTests, LaneWorkingCopyTests"
+358ffc8018b7,yes,Let a failed live session try again,"source, tooling or configuration",4,2,"EngineLoadTests, LiveSessionRecoveryTests, QueueResidencyTests, TranscriptionQueueSchedulingTests"
+b6b20fc04cbd,yes,"Write a long gap as one-second slices, not one buffer","source, tooling or configuration",3,2,"CaptureTimelineTests, GapFillTests, LaneCaptureTests, ArchiveCloseTests"
+23fdbb4a70bb,yes,Do not trap when a working copy passes 4 GiB,"source, tooling or configuration",2,1,"WavLimitTests, DiskFullTests, StopWhileDiskLowTests, AudioPropertyTests"
+5357b3f673b0,yes,Close two unsynchronized hand-offs between stop() and the audio callback,"source, tooling or configuration",1,0,"CaptureTimelineTests, GapFillTests, LaneCaptureTests, ArchiveCloseTests"
+48f691dfff72,yes,Insert progressive rows before linking them to the transcript,"source, tooling or configuration",2,1,"TranscriptWriterSafetyTests, TranscriptWriterTests, WriterOffMainTests, QueryViewRefreshTests"
+ea0705cff455,yes,Finish a transcript without a moment in which it is empty,"source, tooling or configuration",2,1,"TranscriptWriterSafetyTests, TranscriptWriterTests, WriterOffMainTests, QueryViewRefreshTests"
+19b2f4d39d3d,yes,Do not call a job Complete when its transcript was not saved,"source, tooling or configuration",4,1,"JobLedgerTests, LiveTranscriptPersisterTests, RunMetricsTests"
+3bf94a49d5d6,yes,Tell the user when live lines or the recording's length are not being saved,"source, tooling or configuration",5,2,"JobLedgerTests, LiveTranscriptPersisterTests, RunMetricsTests"
+8811dfd3d792,yes,Step a running job aside for a recording; do not drop a request behind a cancel,"source, tooling or configuration",6,1,"EngineLoadTests, LiveSessionRecoveryTests, QueueResidencyTests, TranscriptionQueueSchedulingTests"
+fe56513191a1,yes,Keep the speaker names a person chose when a re-run finds nothing,"source, tooling or configuration",3,1,"SpeakerIdentityRegressionTests, SpeakerCarryOverTests, SpeakerMatchingTests, StoreTests"
+d517cd0a0a0a,yes,Search off the main actor,"source, tooling or configuration",4,1,"SearchReaderTests, SearchTests, TimelinePropertyTests"
+cf0e0fb4fdc1,yes,Record load average per run and count retry windows in bench summaries,"source, tooling or configuration",2,1,"test_benchstats, test_regress, test_bench_runs, test_calibrate_aa"
+11e6e001a7b8,yes,"Add long-session, ingest-stall and decoder soak tests","source, tooling or configuration",3,1,"RingBufferMemoryTests, TimelinePropertyTests, LongSessionSoakTests, CaptureTimelineTests"
+e3e566db454c,yes,"Record from an 88.2, 96 or 192 kHz interface","source, tooling or configuration",3,1,"CaptureTimelineTests, GapFillTests, LaneCaptureTests, ArchiveCloseTests"
+e7b31a0e10e6,yes,Tell the user when the recording holds silence for a gap,"source, tooling or configuration",4,2,"CaptureTimelineTests, GapFillTests, LaneCaptureTests, ArchiveCloseTests"
+bb54b830e34f,yes,Stop the ring buffer growing by the whole PCM rate,"source, tooling or configuration",2,1,"RingBufferMemoryTests, TimelinePropertyTests, LongSessionSoakTests, CaptureTimelineTests"
+cec5fbed1847,yes,"Retry a refused first window on a lead-in of silence, not on random sampling","source, tooling or configuration",7,4,"PipelineDeterministicRetryTests, PipelineTests"
+1437963d7ab3,yes,Load a model once when two callers ask for it at the same time,"source, tooling or configuration",2,1,"EngineLoadTests, LiveSessionRecoveryTests, QueueResidencyTests, TranscriptionQueueSchedulingTests"
+25e326f73641,yes,Count the voice-activity batches that throw instead of dropping them,"source, tooling or configuration",4,2,"JobLedgerTests, LiveTranscriptPersisterTests, RunMetricsTests"
+03da4a014722,yes,Merge t3/1951038d into the engineering cycle branch,merge,27,12,See constituent commits
+37007fa04c00,yes,Merge t3/4e0bd90d into the engineering cycle branch,merge,12,6,See constituent commits
+aebe2d54ab12,yes,Merge t3/714e31e6 into the engineering cycle branch,merge,10,5,See constituent commits
+3f9ad211a875,yes,"Document the 2026-11-01 baseline, the metrics, and the real-data and DER protocols","source, tooling or configuration",4,1,Historical guidance or reporting. No separate behavioural property identified
+1a7b2caf3bbc,yes,"Run the search reader off the main thread, and test that it does","source, tooling or configuration",4,1,"SearchReaderTests, SearchTests, TimelinePropertyTests"
+2599e2303c3d,yes,Test that the recovery rules hold for an archive that opens but stops short,tests and supporting files,1,1,"RecoveryTests, AudioPropertyTests, WorkingCopyRetentionTests, LaneWorkingCopyTests"
+6c0c9b5c840b,yes,Add a synthetic multi-speaker fixture generator and a DER scorer,"source, tooling or configuration",3,1,"TimelinePropertyTests, test_scoring_properties, test_der, test_diarization_eval, test_speaker_stability"
+04cd886db170,yes,"Add two fixtures that probe the chunk-fusion mechanism, and --pair to find more","source, tooling or configuration",1,0,"test_fixtures, test_der, test_diarization_eval. Model-dependent experiments not repeated"
+56aeaafa4c59,yes,"Record the cycle's findings, changelog and corrected docs","documentation, data or metadata",4,0,
+62780a839141,yes,Merge t3/cfd5c685 (benchmark harness and baseline) into the engineering cycle branch,merge,11,4,See constituent commits
+3ada74302a37,yes,Record the benchmark agent's findings and correct the README memory row,"documentation, data or metadata",3,0,
+acd1bc555d40,yes,"Fix what the independent review found, and record what it did not","source, tooling or configuration",14,4,"QuitGateTests, ArchiveCloseTests, WorkingCopyRetentionTests, AudioPropertyTests"
+57dcc142a8e2,yes,Use the BSD time wrapper only on macOS in the benchmark harness,"source, tooling or configuration",2,1,"test_benchstats, test_regress, test_bench_runs, test_calibrate_aa"
+23e41eb45176,yes,Add a FLEURS Filipino evaluation harness for real-voice read Tagalog,"source, tooling or configuration",2,1,"Evaluation tests, test_fleurs_eval, test_tier_benchmark, test_scoring_properties"
+dcb3ba56f446,yes,"Release the speaker models on every way out of a queue job, and make load waiters cancellable","source, tooling or configuration",5,2,"EngineLoadTests, LiveSessionRecoveryTests, QueueResidencyTests, TranscriptionQueueSchedulingTests"
+8435a46d490c,yes,"Run the transcript writer and readers off the main thread, and say how the main context sees their saves","source, tooling or configuration",9,2,"TranscriptWriterSafetyTests, TranscriptWriterTests, WriterOffMainTests, QueryViewRefreshTests"
+20ea11af1bc8,yes,"Hold the bench lock once per batch of decodes, and score a user's own reference set","source, tooling or configuration",2,1,"test_benchstats, test_regress, test_bench_runs, test_calibrate_aa"
+4a342996217f,yes,Audit the English class on FLEURS and write the real-Taglish reference protocol,"source, tooling or configuration",4,1,Historical guidance or reporting. No separate behavioural property identified
+53d82a3737fd,yes,Make EngineHost.releaseAll safe under a running job,"source, tooling or configuration",3,1,"EngineLoadTests, LiveSessionRecoveryTests, QueueResidencyTests, TranscriptionQueueSchedulingTests"
+f2029c5fa278,yes,Bring the P6 diarization harness onto the cycle branch,"source, tooling or configuration",4,1,"test_fixtures, test_der, test_diarization_eval. Model-dependent experiments not repeated"
+f8d62c179dd3,yes,"A speaker's name and colour follow the voice, not the label number","source, tooling or configuration",6,3,"SpeakerIdentityRegressionTests, SpeakerCarryOverTests, SpeakerMatchingTests, StoreTests"
+648940361529,yes,"Measure whether a name follows the voice, and expose the speaker tuning to the bench","source, tooling or configuration",4,1,"TimelinePropertyTests, test_scoring_properties, test_der, test_diarization_eval, test_speaker_stability"
+2bd468077782,yes,Write the acceptance rule for speaker thresholds before running any sweep,"source, tooling or configuration",2,1,Historical guidance or reporting. No separate behavioural property identified
+ce3fd8c49ab1,yes,"Close the recording file off the main actor with a bounded wait, and report what it holds after a stop","source, tooling or configuration",5,1,"ArchiveEarlyKillTests, ArchiveCrashTests, ArchiveCloseTests, AudioPropertyTests"
+b0347a2589f1,yes,"Give Transcribe Again the same matching, as a helper the writer can call","source, tooling or configuration",2,1,"SpeakerIdentityRegressionTests, SpeakerCarryOverTests, SpeakerMatchingTests, StoreTests"
+1535af4fef8d,yes,Add a hold-out fixture set and a --seed for pair fixtures,"source, tooling or configuration",1,0,"test_fixtures, test_der, test_diarization_eval. Model-dependent experiments not repeated"
+c548bc667aca,yes,Write a gap's silence on a queue instead of on the capture thread,"source, tooling or configuration",3,2,"CaptureTimelineTests, GapFillTests, LaneCaptureTests, ArchiveCloseTests"
+fe09d2be2bec,yes,"Test that a rename the writer did not make is still seen, and fix a wrong expectation",tests and supporting files,1,1,"TranscriptWriterSafetyTests, TranscriptWriterTests, WriterOffMainTests, QueryViewRefreshTests"
+4cc04afbfba2,yes,"Add a head-count sweep: what a stated count does, and what a tighter consolidation does","source, tooling or configuration",2,1,"TimelinePropertyTests, test_scoring_properties, test_der, test_diarization_eval, test_speaker_stability"
+0013eef0c0c2,yes,"Write the archive's first fragment after one second, so an early kill keeps something","source, tooling or configuration",2,1,"ArchiveEarlyKillTests, ArchiveCrashTests, ArchiveCloseTests, AudioPropertyTests"
+16a62d3f495e,yes,"Add a join after clustering to the speaker tuning, off by default","source, tooling or configuration",3,1,"TimelinePropertyTests, test_scoring_properties, test_der, test_diarization_eval, test_speaker_stability"
+9d827f0a10c7,yes,"Transcribe a two-lane recording with an unreadable archive from the mixed copy, with a warning","source, tooling or configuration",7,3,"RecoveryTests, AudioPropertyTests, WorkingCopyRetentionTests, LaneWorkingCopyTests"
+948293365ac8,yes,Let the verdict judge time on a lock-held run,"source, tooling or configuration",2,1,"test_benchstats, test_regress, test_bench_runs, test_calibrate_aa"
+afc0ea163982,yes,"Pin the cost of the main-context refresh, and correct a finding number in a comment","source, tooling or configuration",2,1,"TranscriptWriterSafetyTests, TranscriptWriterTests, WriterOffMainTests, QueryViewRefreshTests"
+d09b6954a389,yes,"Say that a @ModelActor runs on the caller's thread, not the creator's","source, tooling or configuration",1,0,Maintenance or comments. Covered indirectly by builds and suites
+0e51fb31a32a,yes,"Point the tuning docs at the tools that exist, and let the head-count sweep run a subset","source, tooling or configuration",2,0,Maintenance or comments. Covered indirectly by builds and suites
+1c03507cd198,yes,"Record the Neural Engine memory of each benchmarked tier, apart from the footprint","source, tooling or configuration",3,1,"RunMetricsTests, LiveReplayRecorderTests, test_bench_runs, test_residency"
+a76532bc3f6c,yes,Merge t3/dc06559e (P7 long-session reliability) into the P7 integration branch,merge,22,9,See constituent commits
+5faf8ff49166,yes,Replace the collapse rule and the verdict with one rule that holds up at n = 8,"source, tooling or configuration",5,2,"test_benchstats, test_regress, test_bench_runs, test_calibrate_aa"
+b845cce6845c,yes,"Add regress.py: one command to compare two builds, with fixtures, baselines and the A/A calibration","source, tooling or configuration",14,4,"test_benchstats, test_regress, test_bench_runs, test_calibrate_aa"
+f874d69d8d25,yes,"Report the decode windows in the offline JSON, run the eval tests when eval/ changes, document regress.py","source, tooling or configuration",3,0,App and server workflow gates. Remote CI not exercised
+114b5c68bdbf,yes,"Document the collapse rule, the decision rule, regress.py and how often the harness cries wolf","documentation, data or metadata",1,0,
+3e4da9605f24,yes,Test that a different base build cannot confirm a first session either,tests and supporting files,1,1,"test_benchstats, test_regress, test_bench_runs, test_calibrate_aa"
+df1f95b1f8ed,yes,"Treat the simulated second session as quiet, so the confirmation rate is an upper bound; test unique work files",tests and supporting files,1,1,"test_benchstats, test_regress, test_bench_runs, test_calibrate_aa"
+4977a1e3de41,yes,Release the model a switch replaces before the new one loads,"source, tooling or configuration",2,1,"EngineLoadTests, LiveSessionRecoveryTests, QueueResidencyTests, TranscriptionQueueSchedulingTests"
+51c145a05d6c,yes,Add an abrupt-start set to test the first-window retry on real voices,"source, tooling or configuration",2,1,"test_fixtures, test_der, test_diarization_eval. Model-dependent experiments not repeated"
+c6bf7d02bafe,yes,"Load a model that is already on disk from its folder, without asking the Hub","source, tooling or configuration",2,1,"EngineLoadTests, LiveSessionRecoveryTests, QueueResidencyTests, TranscriptionQueueSchedulingTests"
+b35a4f2aff81,yes,"Keep the real quick-suite session of addf5f8 against 57dcc14, with its load record and what did not run","documentation, data or metadata",4,0,
+61e3c635df17,yes,Say plainly in BENCHMARKS.md what the one real session showed and that the real A/A and the DER half did not run,"documentation, data or metadata",1,0,
+fb1ab9ee7c08,yes,Merge t3/219a07ab (P7 evaluation infrastructure) into the P7 integration branch,merge,27,6,See constituent commits
+c25cf15ffd16,yes,Put the measured peaks in the release-before-switch comment,"source, tooling or configuration",1,0,Historical guidance or reporting. No separate behavioural property identified
+216145a22be2,yes,Give each diarization mode its own first-pass manager,"source, tooling or configuration",3,1,"SpeakerClusteringTests, EngineLoadTests. Real voice quality unverified"
+97d714de2550,yes,Accurate mode recovers turns of 0.6 s and up (was 1.0 s),"source, tooling or configuration",2,1,"SpeakerClusteringTests, EngineLoadTests. Real voice quality unverified"
+543a7dd5e5aa,yes,Merge t3/ad15e359 (P7 speaker intelligence) into the P7 integration branch,merge,19,8,See constituent commits
+5d25ca5e769b,yes,Keep the 1.0 s first-pass minimum for Accurate speaker identification,"source, tooling or configuration",2,1,"SpeakerClusteringTests, EngineLoadTests. Real voice quality unverified"
+74df957906dd,yes,Apply speaker matching on the Transcribe Again path too,"source, tooling or configuration",2,1,"SpeakerIdentityRegressionTests, SpeakerCarryOverTests, SpeakerMatchingTests, StoreTests"
+2640700af8d8,yes,Correct the speaker-model memory in the comments to what was measured,"source, tooling or configuration",3,1,Historical guidance or reporting. No separate behavioural property identified
+590450a8a694,yes,Merge t3/b991cc70 (P7 Apple Silicon performance) into the P7 integration branch,merge,8,3,See constituent commits
+2f8c55d0ea90,yes,Add an opt-in trace hook to LiveDecoder,"source, tooling or configuration",3,1,"RunMetricsTests, LiveReplayRecorderTests, test_bench_runs, test_residency"
+0bf15374af39,yes,Record the FLEURS real-voice results and what they do not show,"documentation, data or metadata",1,0,
+4cdace60b8ac,yes,Merge t3/2e758aca (P7 Taglish accuracy on public data) into the P7 integration branch,merge,5,1,See constituent commits
+43417f1cec20,yes,Correct MODELS.md with the real-voice tier and language measurements,"documentation, data or metadata",1,0,
+b8f870f7baf2,yes,Add head-tolerant agreement (off by default) and property tests for commit immutability,"source, tooling or configuration",7,4,"CommitImmutabilityPropertyTests, LiveDecoderPropertyTests, LiveVariantPropertyTests, TimelinePropertyTests"
+f9d712ec4eb1,yes,Turn head-tolerant agreement on for the live path,"source, tooling or configuration",2,1,"CommitImmutabilityPropertyTests, LiveDecoderPropertyTests, LiveVariantPropertyTests, TimelinePropertyTests"
+a186fc9864a1,yes,Merge t3/40cdb254 (P7 streaming intelligence) into the P7 integration branch,merge,9,5,See constituent commits
+6f21b0db4700,yes,"Revert ""Turn head-tolerant agreement on for the live path""","source, tooling or configuration",2,1,"CommitImmutabilityPropertyTests, LiveDecoderPropertyTests, LiveVariantPropertyTests, TimelinePropertyTests"
+fffaf3b338d8,yes,Keep head-tolerant agreement off until a second session confirms it,tests and supporting files,1,1,
+d905fbcf392c,yes,"Record the second cycle's findings, changelog and corrected docs","documentation, data or metadata",7,0,
+61e8205ef2db,yes,Fix the findings of the independent review of the second cycle,"source, tooling or configuration",18,4,"ArchiveEarlyKillTests, ArchiveCrashTests, ArchiveCloseTests, AudioPropertyTests"
+d5b83dabc33b,yes,Say in the README what the second cycle verified,"documentation, data or metadata",1,0,
+143c62ecf3c6,yes,Merge pull request #12 from jamesulip/improve/p7-next-cycle,merge,137,57,See constituent commits
+8c47d2cce7f3,yes,Release 1.2.0,"documentation, data or metadata",2,0,
+5f34fbcffa1a,yes,Add a reproducible ASR evaluation framework,"source, tooling or configuration",34,7,"Evaluation tests, test_fleurs_eval, test_tier_benchmark, test_scoring_properties"
+b0dbf5090ff1,yes,Compare the three tiers on read Tagalog and conversational Taglish; keep Balanced,"source, tooling or configuration",27,1,"Evaluation tests, test_fleurs_eval, test_tier_benchmark, test_scoring_properties"
+17be76a54f65,yes,Keep speaker names on their voices after a Transcribe Again without identification,"source, tooling or configuration",4,2,"SpeakerIdentityRegressionTests, SpeakerCarryOverTests, SpeakerMatchingTests, StoreTests"
+304ca227d97f,yes,Add a diarization comparison harness and an experimental Nemotron 3 backend,"source, tooling or configuration",12,2,"TimelinePropertyTests, test_scoring_properties, test_der, test_diarization_eval, test_speaker_stability"
+b35ad6057260,yes,"Break dominant-speaker ties by label; add rescore, residency and the 2026-11-02 diarization evidence","source, tooling or configuration",19,2,"TimelinePropertyTests, test_scoring_properties, test_der, test_diarization_eval, test_speaker_stability"
+e9f8cba9e135,yes,Keep a merged label out of older revisions; document the diarization comparison,"source, tooling or configuration",15,2,"SpeakerIdentityRegressionTests, SpeakerCarryOverTests, SpeakerMatchingTests, StoreTests"
+842261589f32,yes,Record every live replay's commits and check the append-only invariant; add live-variant flags to transcribe,"source, tooling or configuration",6,3,"CommitImmutabilityPropertyTests, LiveDecoderPropertyTests, LiveVariantPropertyTests, TimelinePropertyTests"
+fe3d0ddd495e,yes,"Add the live-latency experiment harness: clips from public corpora, a plan written before any run, real-time replays, paired statistics and the gate","source, tooling or configuration",4,1,"test_live_latency, test_scoring_properties, archived decision replay"
+8b4b9a39e68d,yes,"Make the latency statistic per-block: geometric mean of median ratios, exact randomization test","source, tooling or configuration",4,1,"test_live_latency, test_scoring_properties, archived decision replay"
+03385868c39a,yes,Write the session 1 plan of the live-latency experiment before any measured run,"documentation, data or metadata",1,0,
+b2e94db24f88,yes,Add a Taglish error taxonomy as an optional report on the evaluation,"source, tooling or configuration",29,1,"test_taxonomy, test_scoring_properties"
+0ed698132ce3,yes,Document the taxonomy and the Taglish corpora research; add the first aggregate results,"documentation, data or metadata",32,0,
+cab57f7308bb,yes,Fix what the independent review of the harness found before any measured result was read,"source, tooling or configuration",8,3,"test_live_latency, test_scoring_properties, archived decision replay"
+6396d6c9c80a,yes,Write the amended session 1 plan before any measured run,"documentation, data or metadata",1,0,
+d172b041bfc9,yes,"Fix the taxonomy review findings: basis, bookkeeping, controls, tie-break, wording","source, tooling or configuration",53,1,"test_taxonomy, test_scoring_properties"
+4b6d86c87172,yes,"Address the second review: scope of error handling, tie-break labelling, broken tags, adjudication conflicts","source, tooling or configuration",46,1,"test_taxonomy, test_scoring_properties"
+f7a24db4168d,yes,"Add the session 1 results of the live-latency experiment: 72 real-time replays, numbers only","documentation, data or metadata",5,0,
+a25b26c05f3d,yes,Write the session 2 plan of the live-latency experiment before any of its runs,"documentation, data or metadata",1,0,
+22e237be8d60,yes,Merge pull request #17 from jamesulip/improve/p1-taglish-taxonomy,merge,165,14,See constituent commits
+2753fd9a08fe,yes,Export and Copy write the transcript revision on screen,"source, tooling or configuration",7,1,"StoreTests, ExportTests, ReferenceSetTests. UI actions require Xcode"
+25b62dceb9bb,yes,Merge pull request #19 from jamesulip/fix/export-open-revision,merge,7,1,See constituent commits
+65ba3dfef920,yes,Add the session 2 results and the decision of the live-latency experiment: the default stays,"documentation, data or metadata",6,0,"test_live_latency, test_scoring_properties, archived decision replay"
+6c047e821b45,yes,Merge origin/main into improve/p2-live-latency,merge,80,2,See constituent commits
+0441d3337d76,yes,"Document the live-latency experiment: BENCHMARKS section, FINDINGS 38, CHANGELOG, CLI, architecture, test counts","documentation, data or metadata",4,0,
+37744d062b3c,yes,Attribute the Liva decode times to the pilot in finding 38,"documentation, data or metadata",1,0,
+26e6c510b115,yes,"Correct the live-latency write-up after the independent review: pooled median, HT wording, CTX mechanism, Liva regime, disclosures","documentation, data or metadata",3,0,
+d0a9502114d1,yes,"Close the test gaps the review named, add the baseline README with the plan deviations, update test counts",tests and supporting files,8,2,"test_live_latency, test_scoring_properties, archived decision replay"
+05c27e62dc3d,yes,Merge pull request #20 from jamesulip/improve/p2-live-latency,merge,28,4,See constituent commits

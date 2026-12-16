@@ -87,3 +87,43 @@ def test_context_cap_still_applies_when_nothing_commits():
     ring.push(audio(60_000))
     assert ring.duration_ms == 15_000
     assert ring.window_start_ms == 45_000
+
+
+def test_generated_pcm_partitions_count_every_sample_without_rounding_drift():
+    from random import Random
+
+    rng = Random(65)
+    for ms in (1, 3, 17, 1001, 1003, 1500):
+        session = Session("s", hop_ms=ms)
+        for _ in range(5):
+            remaining = 16 * ms
+            while remaining:
+                assert not session.due_for_hop()
+                samples = rng.randint(1, min(remaining, 64))
+                session.push_audio(b"\0\0" * samples)
+                remaining -= samples
+            assert session.due_for_hop()
+            session.mark_hop()
+        assert session.ring.total_ms == 5 * ms
+        assert not session.due_for_hop()
+
+
+def test_generated_push_and_trim_matches_an_unbounded_timeline():
+    from random import Random
+
+    rng = Random(1001)
+    ring = RingBuffer(173)
+    received = bytearray()
+    start = 0
+    for _ in range(500):
+        if rng.randrange(3):
+            chunk = rng.randbytes(rng.randrange(4000) * 2)
+            received.extend(chunk)
+            ring.push(chunk)
+            start = max(start, len(received) - 173 * 32)
+        else:
+            trim = rng.randrange(len(received) // 32 + 100)
+            ring.trim_to(trim)
+            start = max(start, min(len(received), trim * 32))
+        assert ring.window() == (received[start:], start // 32)
+        assert ring.total_ms == len(received) // 32

@@ -25,7 +25,7 @@ public final class EnergyVoiceActivity {
     /// RMS above which a frame counts as speech. Roughly -34 dBFS.
     public var speechThreshold: Float
 
-    private var buffer = Data()
+    private var buffer: [UInt8] = []
     private var leftover: [Float] = []
     private var state = VadState()
 
@@ -59,17 +59,17 @@ public final class EnergyVoiceActivity {
         leftover.append(contentsOf: samples)
         var start = 0
         while leftover.count - start >= Self.frameSamples {
-            consume(Array(leftover[start..<(start + Self.frameSamples)]))
+            var sum: Float = 0
+            for sample in leftover[start..<(start + Self.frameSamples)] { sum += sample * sample }
+            consume(sum)
             start += Self.frameSamples
         }
         if start > 0 { leftover.removeFirst(start) }
         return state
     }
 
-    private func consume(_ frame: [Float]) {
-        var sumSquares: Float = 0
-        for sample in frame { sumSquares += sample * sample }
-        let rms = (sumSquares / Float(frame.count)).squareRoot()
+    private func consume(_ sumSquares: Float) {
+        let rms = (sumSquares / Float(Self.frameSamples)).squareRoot()
         state.lastLevel = rms
         state.frames += 1
         if rms >= speechThreshold {
@@ -82,33 +82,20 @@ public final class EnergyVoiceActivity {
 
     @discardableResult
     public func push(_ pcm: Data) -> VadState {
-        buffer.append(pcm)
+        buffer.append(contentsOf: pcm)
         let frameBytes = Self.frameSamples * 2
-
-        while buffer.count >= frameBytes {
-            let frame = buffer.prefix(frameBytes)
-            buffer.removeFirst(frameBytes)
-
-            var sumSquares: Float = 0
-            frame.withUnsafeBytes { raw in
-                for index in 0..<Self.frameSamples {
-                    let lo = UInt16(raw[index * 2])
-                    let hi = UInt16(raw[index * 2 + 1])
-                    let sample = Float(Int16(bitPattern: lo | (hi << 8))) / 32768.0
-                    sumSquares += sample * sample
-                }
+        var start = 0
+        while buffer.count - start >= frameBytes {
+            var sum: Float = 0
+            for index in stride(from: start, to: start + frameBytes, by: 2) {
+                let bits = UInt16(buffer[index]) | (UInt16(buffer[index + 1]) << 8)
+                let sample = Float(Int16(bitPattern: bits)) / 32768.0
+                sum += sample * sample
             }
-            let rms = (sumSquares / Float(Self.frameSamples)).squareRoot()
-
-            state.lastLevel = rms
-            state.frames += 1
-            if rms >= speechThreshold {
-                state.speechMs += Self.frameMs
-                state.trailingSilenceMs = 0
-            } else {
-                state.trailingSilenceMs += Self.frameMs
-            }
+            consume(sum)
+            start += frameBytes
         }
+        if start > 0 { buffer.removeFirst(start) }
         return state
     }
 }

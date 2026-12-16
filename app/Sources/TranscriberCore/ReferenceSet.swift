@@ -84,14 +84,14 @@ public enum ReferenceSet {
     }
 
     public static func summary(title: String, durationMs: Int, segments: [Segment]) -> Summary {
-        let reference = referenceText(segments)
+        let reference = WordErrorRate.words(referenceText(segments))
         return Summary(
             title: title,
             durationMs: durationMs,
             segments: segments.count,
             correctedSegments: segments.filter(isCorrected).count,
-            referenceWords: WordErrorRate.words(reference).count,
-            rawWER: WordErrorRate.score(reference: reference, hypothesis: rawText(segments))
+            referenceWords: reference.count,
+            rawWER: WordErrorRate.score(reference: reference, hypothesis: WordErrorRate.words(rawText(segments)))
         )
     }
 

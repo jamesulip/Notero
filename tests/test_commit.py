@@ -191,3 +191,32 @@ def test_force_commit_does_not_duplicate_already_committed_words():
         f"re-committed already-committed words: {[t.text for t in forced]}"
     words = la.committed_text.split()
     assert len(words) == len(set(words)) or words.count("gusto") == 1
+
+
+def test_forcing_jittered_words_then_flushing_preserves_exact_prefix_and_tail():
+    """341dab2 guarded stale words. Out-of-order endpoints must not skip a word."""
+    from itertools import product
+
+    for ends in product((40, 80, 100), repeat=4):
+        tokens = [Token(f" w{i}", 0, end) for i, end in enumerate(ends)]
+        for cutoff in (0, 40, 80, 100):
+            la = LocalAgreement(ceiling_ms=100)
+            la.insert(tokens)
+            forced = la.force_commit_before(cutoff)
+            tail = la.flush()
+            assert [t.text for t in forced + tail] == [t.text for t in tokens]
+            assert all(t.end_ms <= cutoff for t in forced)
+            assert all(t.start_ms <= t.end_ms <= 100 for t in la.committed)
+            assert all(a.end_ms <= b.start_ms for a, b in zip(la.committed, la.committed[1:]))
+            assert la.flush() == []
+
+
+def test_forcing_a_stale_boundary_word_cannot_replay_it_on_flush():
+    for end in (50, 99, 100):
+        la = LocalAgreement()
+        word = Token("word", 0, 100)
+        la.insert([word])
+        assert la.insert([word, Token(" word", 20, end)]) == [word]
+        assert la.force_commit_before(100) == []
+        assert la.flush() == []
+        assert la.committed == [word]

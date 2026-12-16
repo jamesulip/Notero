@@ -3,6 +3,7 @@
 None of this needs a model. The real binary and the real corpora are exercised by the
 sessions in eval/baselines/live-latency-2026-11-02/."""
 
+import hashlib
 import json
 import math
 import random
@@ -671,7 +672,7 @@ def decide_with(tmp_path, per_session, *, gate=None, plan_hashes=None, arm_flags
         plan = {"session": number, "gate": gate or lat.DEFAULT_GATE, "seed": 1, "tier": "balanced",
                 "base": ["--live"], "arms": {"HT": {"flags": (arm_flags or {}).get(number, ["--head-tolerance", "3"])}},
                 "clips": [{"id": "c", "wavSha256": "x"}]}
-        analysis = {"planSha256": (plan_hashes or {}).get(number, f"hash{number}"),
+        analysis = {"planSha256": (plan_hashes or {}).get(number, hashlib.sha256(json.dumps(plan).encode()).hexdigest()),
                     "variants": {"HT": {"latency": {"median": {"reduction": reduction}},
                                         "gates": {"latency": {"pass": all_pass}, "all_pass": all_pass,
                                                   **{k: {"pass": False} for k in failed}}}}}
@@ -744,7 +745,7 @@ def test_only_one_variable_is_ever_changed_at_once(tmp_path):
     for number, reductions in ((1, {"HT": 0.3, "HOP": 0.25}), (2, {"HT": 0.32, "HOP": 0.22})):
         plan = {"session": number, "gate": lat.DEFAULT_GATE, "seed": 1, "tier": "balanced", "base": [],
                 "arms": {"HT": {"flags": ["a"]}, "HOP": {"flags": ["b"]}}, "clips": []}
-        analysis = {"planSha256": f"h{number}", "variants": {
+        analysis = {"planSha256": hashlib.sha256(json.dumps(plan).encode()).hexdigest(), "variants": {
             v: {"latency": {"median": {"reduction": r}}, "gates": {"all_pass": True, "latency": {"pass": True}}}
             for v, r in reductions.items()}}
         (out / f"plan-session-{number}.json").write_text(json.dumps(plan))
@@ -832,3 +833,55 @@ def test_the_committed_analysis_and_decision_follow_from_the_committed_results()
     decision = json.loads((BASELINE / "decision.json").read_text())
     assert decision["productionConfigurationChanged"] is False and decision["changeDefaultTo"] == []
     assert all(not v["meets_every_gate"] for v in decision["verdicts"].values())
+
+
+def test_changed_inputs_cannot_promote_or_confirm_an_old_measurement(tmp_path):
+    # cab57f7: a second session has to reproduce the same experiment.
+    from types import SimpleNamespace
+
+    decide_with(tmp_path, {1: (.35, True, []), 2: (.32, True, [])})
+    out = tmp_path / "out"
+    path = out / "plan-session-2.json"
+    original = json.loads(path.read_text())
+    args = SimpleNamespace(out=out, sessions=[1, 2], plan=path, allow_unchecked=False)
+    for key, value in [("seed", 7), ("tier", "fast"), ("base", []),
+                       ("binary", {"sha256": "another build"}), ("rounds", 9)]:
+        path.write_text(json.dumps({**original, key: value}))
+        with pytest.raises(SystemExit, match="different plan"):
+            lat.cmd_promote(args)
+        lat.cmd_decide(args)
+        decision = json.loads((out / "decision.json").read_text())
+        assert not decision["productionConfigurationChanged"]
+        assert any("different plan" in message for message in decision["problems"])
+
+
+def test_no_cached_decode_can_be_credited_to_another_run_or_plan(tmp_path):
+    for i in range(12):
+        entry = dict(round=i, clip=f"test-{i}", arm="HT")
+        rid = lat.run_id(entry)
+        path = tmp_path / f"{rid}.run.json"
+        assert not lat._read_run(tmp_path, entry, "current")
+        for run_id, digest in [(rid, "old"), (rid + "-old", "current"), (rid, "current")]:
+            row = dict(id=run_id, planSha256=digest, ok=True)
+            path.write_text(json.dumps(row))
+            if digest == "current" and run_id == rid:
+                assert lat._read_run(tmp_path, entry, digest) == row
+            else:
+                with pytest.raises(SystemExit, match="different plan or run"):
+                    lat._read_run(tmp_path, entry, "current")
+            assert json.loads(path.read_text()) == row
+
+
+def test_score_checks_the_reference_actually_used_and_reads_old_plans(tmp_path):
+    text, spans = tmp_path / "reference", tmp_path / "times"
+    text.write_text("Isa, dalawa")
+    spans.write_text("[[1, 4]]")
+    clip = dict(id="clip", refText=text, refSpans=spans, refSpansSha256=lat.sha256_of(spans))
+    assert lat.load_clip_reference(clip) == (["isa", "dalawa"], [[1, 4]])
+    clip["refTextSha256"] = lat.sha256_of(text)
+    for path in (text, spans):
+        original = path.read_bytes()
+        path.write_bytes(original + b" ")
+        with pytest.raises(SystemExit, match="changed since planning"):
+            lat.load_clip_reference(clip)
+        path.write_bytes(original)

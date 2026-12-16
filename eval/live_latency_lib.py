@@ -31,7 +31,7 @@ import re
 import statistics
 from typing import Iterable, Sequence
 
-from score import normalize
+from score import align as align_words, normalize
 
 REASONS = ("agreed", "forced", "boundaryTail", "finish")
 
@@ -53,38 +53,7 @@ FILLER_MARKERS = (
 # --------------------------------------------------------------------------
 
 def align(ref: Sequence[str], hyp: Sequence[str]) -> list[tuple[str, int | None, int | None]]:
-    """Edit-distance alignment as a list of (op, ref index, hyp index), in order.
-
-    op is 'ok', 'sub', 'del' or 'ins'. Ties prefer a match or substitution, then a
-    deletion, then an insertion, so the split is deterministic. The total distance is the
-    Levenshtein distance `score.py` computes; only the S/D/I split of ties can differ."""
-    n, m = len(ref), len(hyp)
-    # cost[i][j]: distance between ref[:i] and hyp[:j]
-    cost = [[0] * (m + 1) for _ in range(n + 1)]
-    for i in range(1, n + 1):
-        cost[i][0] = i
-    for j in range(1, m + 1):
-        cost[0][j] = j
-    for i in range(1, n + 1):
-        row, prev = cost[i], cost[i - 1]
-        ri = ref[i - 1]
-        for j in range(1, m + 1):
-            diagonal = prev[j - 1] + (0 if ri == hyp[j - 1] else 1)
-            row[j] = min(diagonal, prev[j] + 1, row[j - 1] + 1)
-    ops: list[tuple[str, int | None, int | None]] = []
-    i, j = n, m
-    while i > 0 or j > 0:
-        if i > 0 and j > 0 and cost[i][j] == cost[i - 1][j - 1] + (0 if ref[i - 1] == hyp[j - 1] else 1):
-            ops.append(("ok" if ref[i - 1] == hyp[j - 1] else "sub", i - 1, j - 1))
-            i, j = i - 1, j - 1
-        elif i > 0 and cost[i][j] == cost[i - 1][j] + 1:
-            ops.append(("del", i - 1, None))
-            i -= 1
-        else:
-            ops.append(("ins", None, j - 1))
-            j -= 1
-    ops.reverse()
-    return ops
+    return align_words(ref, hyp, match="ok")
 
 
 def error_counts(ops: Iterable[tuple[str, int | None, int | None]]) -> dict:

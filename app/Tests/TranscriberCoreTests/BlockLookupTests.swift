@@ -32,6 +32,22 @@ final class BlockLookupTests: XCTestCase {
         XCTAssertNil(TranscriptGrouping.blockIndex(at: 0, in: []))
     }
 
+    func testNestedTurnsNeverShortenTheirBlockOrCreateFalseGaps() {
+        for end in stride(from: 4_000, through: 45_000, by: 1_000) {
+            for gap in [0, 1, 1_499, 1_500, 1_501] {
+                let lines = [segment(2, end + gap, end + gap + 500),
+                             segment(0, 0, end), segment(1, 500, 1_000)]
+                let blocks = TranscriptGrouping.blocks(from: lines)
+                XCTAssertEqual(blocks.count, gap > 1_500 ? 2 : 1)
+                XCTAssertEqual(blocks.flatMap(\.segments).map(\.index), [0, 1, 2])
+                XCTAssertEqual(TranscriptGrouping.blockIndex(at: end - 1, in: blocks), 0)
+                for block in blocks {
+                    XCTAssertEqual(block.endMs, block.segments.map(\.endMs).max())
+                }
+            }
+        }
+    }
+
     func testAnEditedLineIsWhatTheBlockShows() {
         var edited = segment(0, 0, 4_000)
         edited.textClean = "corrected"

@@ -10,6 +10,28 @@ final class JobLedgerTests: XCTestCase {
         var errorDescription: String? { "the disk is full" }
     }
 
+    // 19b2f4d and 3bf94a4. Exercise every combination of failed writes.
+    // A saved final transcript is the only reason to suppress a lost batch.
+    func testEveryFailureCombinationPreservesTheOutcomeAndWarnings() {
+        let kinds: [JobLedger.Kind] = [.transcript, .partialRows, .turn, .speakers, .status]
+        let ledger = JobLedger()
+        let id = UUID()
+        for mask in 0..<(1 << kinds.count) {
+            ledger.clear(id)
+            let failed = Set(kinds.indices.filter { mask & (1 << $0) != 0 }.map { kinds[$0] })
+            for kind in failed { ledger.record(kind, DiskTrouble(), for: id) }
+            ledger.noteFailure("queue failed", for: id)
+            for stage in [TranscriptionStatus.completed, .failed, .cancelled, .transcribing] {
+                let result = ledger.outcome(of: stage, for: id)
+                let finalized = stage == .completed && !failed.contains(.transcript)
+                XCTAssertEqual(result.status == .completed, finalized)
+                if stage == .failed { XCTAssertEqual(result.errorMessage, "queue failed") }
+                let lostBatch = stage.isTerminal && !finalized && failed.contains(.partialRows)
+                XCTAssertEqual(result.warning?.contains("One batch") ?? false, lostBatch)
+            }
+        }
+    }
+
     func testACompletedJobIsFailedWhenItsTranscriptWasNotSaved() async {
         let ledger = JobLedger()
         let id = UUID()

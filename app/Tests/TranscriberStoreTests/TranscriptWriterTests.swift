@@ -93,6 +93,46 @@ final class TranscriptWriterTests: XCTestCase {
         XCTAssertEqual(recording.transcript?.orderedSegments.map(\.text), ["Solo."])
     }
 
+    // ea0705c: finishing a job may retire only its own open revision.
+    func testOnlyTheMatchingOpenRevisionCanBeReplaced() async throws {
+        let writer = TranscriptWriter(modelContainer: container)
+        let context = container.mainContext
+        let id = try RecordingStore.create(kind: .meeting, in: context).id
+        let other = try RecordingStore.create(kind: .meeting, in: context).id
+        try await writer.storeTranscript(segments: [segment(0, "saved")], roster: [],
+                                         modelId: "m", language: "en", processMs: 1,
+                                         didDiarize: false, for: id)
+        let finished = try XCTUnwrap(try fetch(id)?.transcript?.id)
+        do {
+            try await writer.appendPartial([segment(1, "late")], to: finished)
+            XCTFail("a late batch must not alter a completed revision")
+        } catch TranscriptWriter.RevisionError.invalidPartial {}
+
+        var partials: [UUID] = []
+        for index in 0..<3 {
+            let open = try await writer.openPartialTranscript(modelId: "m", language: "en", for: id)
+            let partial = try XCTUnwrap(open)
+            try await writer.appendPartial([segment(0, "partial \(index)")], to: partial)
+            partials.append(partial)
+        }
+        for target in [id, other] {
+            for revision in [finished] + partials where target != id || revision != partials.last {
+                do {
+                    try await writer.completeTranscript(
+                        revision, segments: [segment(0, "wrong")], roster: [],
+                        modelId: "m", language: "en", processMs: 1, didDiarize: false, for: target)
+                    XCTFail("a stale or foreign id was accepted")
+                } catch TranscriptWriter.RevisionError.invalidPartial {}
+            }
+        }
+        let fresh = ModelContext(container)
+        let rows = try fresh.fetch(FetchDescriptor<StoredTranscript>()).sorted { $0.revision < $1.revision }
+        XCTAssertEqual(rows.map(\.id), [finished] + partials)
+        XCTAssertEqual(rows.flatMap { $0.orderedSegments.map(\.text) },
+                       ["saved", "partial 0", "partial 1", "partial 2"])
+        XCTAssertNil(try fetch(other)?.transcript)
+    }
+
     func testASecondJobOpensItsOwnRevision() async throws {
         let id = try RecordingStore.create(kind: .recording, in: container.mainContext).id
         let writer = TranscriptWriter(modelContainer: container)

@@ -95,3 +95,24 @@ def test_rerun_clears_a_rewrite_that_no_longer_passes():
 
     assert updates == {1: None}, "stale cleaned text must be cleared, not kept"
     assert stats.rejected_dropped == 1
+
+
+def test_similarity_matches_scalar_lcs_for_generated_unicode_and_bit_boundaries():
+    from random import Random
+    from server.cleanup import _letters
+
+    rng = Random(341)
+    alphabet = "aAaBñＥe\u0301' .,\t👀"
+    for n in [0, 1, 29, 30, 31, 59, 60, 61, 128, 512] + [rng.randrange(70) for _ in range(300)]:
+        raw = "".join(rng.choices(alphabet, k=n))
+        candidate = "".join(rng.choices(alphabet, k=rng.randrange(n + 20)))
+        a, b = _letters(raw), _letters(candidate)
+        prev = [0] * (len(b) + 1)
+        for x in a:
+            cur = [0]
+            for j, y in enumerate(b):
+                cur.append(prev[j] + 1 if x == y else max(prev[j + 1], cur[j]))
+            prev = cur
+        expected = 2 * prev[-1] / (len(a) + len(b)) if a or b else 1.0
+        assert similarity(raw, candidate) == similarity(candidate, raw) == expected
+        assert similarity(raw, raw.upper()) == 1.0

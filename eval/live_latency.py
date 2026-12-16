@@ -48,6 +48,7 @@ from pathlib import Path
 EVAL_DIR = Path(__file__).resolve().parent
 REPO = EVAL_DIR.parent
 sys.path.insert(0, str(EVAL_DIR))
+from fixtures import sha256_of  # noqa: E402
 
 import live_latency_lib as ll  # noqa: E402
 from score import normalize  # noqa: E402
@@ -123,14 +124,6 @@ DEFAULT_GATE = {
 # --------------------------------------------------------------------------
 # Small helpers
 # --------------------------------------------------------------------------
-
-def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
 
 def run_text(cmd: list[str], timeout: float = 30) -> str | None:
     try:
@@ -363,6 +356,8 @@ def cmd_plan(args) -> int:
     for aid in arm_ids:
         if aid not in ARMS:
             raise SystemExit(f"unknown arm {aid}")
+    if len(set(clip_ids)) != len(clip_ids) or len(set(arm_ids)) != len(arm_ids):
+        raise SystemExit("duplicate clips or arms would share run files")
     if not all(c in arm_ids for c in CONTROLS):
         raise SystemExit("both controls (C0, C1) must be in every session")
     binary = args.bin.resolve()
@@ -371,6 +366,9 @@ def cmd_plan(args) -> int:
     shutil.copy2(binary, scratch_bin)
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
+    for cid in clip_ids:
+        clip = by_id[cid]
+        clip["refTextSha256"] = sha256_of(clip["refText"]) if clip.get("refText") else None
     plan = {
         "schema": SCHEMA,
         "session": args.session,
@@ -389,7 +387,7 @@ def cmd_plan(args) -> int:
         "controls": list(CONTROLS),
         "variants": [a for a in arm_ids if a not in CONTROLS],
         "clips": [{k: by_id[c][k] for k in ("id", "corpus", "kind", "language", "wav", "wavSha256", "durationMs",
-                                           "refText", "refWords", "refSpans", "refSpansSha256", "source")}
+                                           "refText", "refTextSha256", "refWords", "refSpans", "refSpansSha256", "source")}
                   for c in clip_ids],
         "order": make_schedule(args.session, clip_ids, arm_ids, args.rounds),
         "gate": DEFAULT_GATE,
@@ -405,7 +403,7 @@ def cmd_plan(args) -> int:
     if path.exists() and not args.force:
         raise SystemExit(f"{path} exists: a plan is written once, before any run (--force to replace)")
     path.write_text(json.dumps(plan, indent=2))
-    plan["planSha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    plan["planSha256"] = sha256_of(path)
     print(f"wrote {path} ({len(plan['order'])} runs, sha256 {plan['planSha256'][:12]})")
     seconds = sum(by_id[o["clip"]]["durationMs"] for o in plan["order"]) / 1000
     print(f"audio to replay in real time: {seconds / 60:.0f} min over {len(plan['order'])} runs")
@@ -523,10 +521,20 @@ def _supervise(proc, record: dict, report_path: Path, began: float, timeout_s: f
     return record
 
 
+def _read_run(directory: Path, entry: dict, plan_hash: str) -> dict:
+    path = directory / f"{run_id(entry)}.run.json"
+    if not path.exists():
+        return {}
+    run = json.loads(path.read_text())
+    if run.get("planSha256") != plan_hash or run.get("id") != run_id(entry):
+        raise SystemExit(f"{path} belongs to a different plan or run. Use a fresh session directory.")
+    return run
+
+
 def cmd_run(args) -> int:
     plan_path = args.plan
     plan = json.loads(plan_path.read_text())
-    plan["planSha256"] = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+    plan["planSha256"] = sha256_of(plan_path)
     if sha256_of(Path(plan["binary"]["path"])) != plan["binary"]["sha256"]:
         raise SystemExit("the binary changed since the plan was written")
     for clip in plan["clips"]:
@@ -534,8 +542,7 @@ def cmd_run(args) -> int:
             raise SystemExit(f"clip {clip['id']} changed since the plan was written")
     runs_dir = args.work / "runs" / f"session-{plan['session']}"
     runs_dir.mkdir(parents=True, exist_ok=True)
-    todo = [e for e in plan["order"] if not (runs_dir / f"{run_id(e)}.run.json").exists()
-            or not json.loads((runs_dir / f"{run_id(e)}.run.json").read_text()).get("ok")]
+    todo = [e for e in plan["order"] if not _read_run(runs_dir, e, plan["planSha256"]).get("ok")]
     if args.limit:
         todo = todo[:args.limit]
     print(f"session {plan['session']}: {len(plan['order']) - len(todo)} done, {len(todo)} to run")
@@ -560,6 +567,10 @@ def cmd_run(args) -> int:
 # --------------------------------------------------------------------------
 
 def load_clip_reference(clip: dict) -> tuple[list[str] | None, list[list[int]]]:
+    for field in ("refSpans", "refText"):
+        digest = clip.get(field + "Sha256")  # Older plans only hashed spans.
+        if digest and sha256_of(clip[field]) != digest:
+            raise SystemExit(f"clip {clip['id']}: {field} changed since planning")
     ref_words = normalize(Path(clip["refText"]).read_text()) if clip.get("refText") else None
     spans = json.loads(Path(clip["refSpans"]).read_text())
     return ref_words, spans
@@ -568,14 +579,14 @@ def load_clip_reference(clip: dict) -> tuple[list[str] | None, list[list[int]]]:
 def cmd_score(args) -> int:
     plan = json.loads(args.plan.read_text())
     runs_dir = args.work / "runs" / f"session-{plan['session']}"
+    plan_hash = sha256_of(args.plan)
     references = {c["id"]: load_clip_reference(c) for c in plan["clips"]}
     clip_by_id = {c["id"]: c for c in plan["clips"]}
     records = []
     for entry in plan["order"]:
-        run_path = runs_dir / f"{run_id(entry)}.run.json"
+        run = _read_run(runs_dir, entry, plan_hash)
         record = {**entry, "id": run_id(entry), "ok": False}
-        if run_path.exists():
-            run = json.loads(run_path.read_text())
+        if run:
             record.update({k: run.get(k) for k in ("returncode", "attempt", "error", "wallSecondsWithLockWait",
                                                   "lockWaitSeconds", "loadavgAtLaunch", "loadavgAtEnd",
                                                   "machineBusyPercent", "startedUtc")})
@@ -587,7 +598,7 @@ def cmd_score(args) -> int:
                 record["model"] = report.get("model")
                 record["liveConfig"] = report.get("config")
         records.append(record)
-    out = {"schema": SCHEMA, "session": plan["session"], "planSha256": hashlib.sha256(args.plan.read_bytes()).hexdigest(),
+    out = {"schema": SCHEMA, "session": plan["session"], "planSha256": plan_hash,
            "note": "numbers only: no audio, no words. Per-word latencies are integers in ms; `reason` indexes live_latency_lib.REASONS.",
            "runs": records}
     args.out.mkdir(parents=True, exist_ok=True)
@@ -970,7 +981,7 @@ def analyze_session(plan: dict, results: dict) -> dict:
 def cmd_analyze(args) -> int:
     plan = json.loads(args.plan.read_text())
     results = json.loads((args.out / f"results-session-{plan['session']}.json").read_text())
-    if results["planSha256"] != hashlib.sha256(args.plan.read_bytes()).hexdigest():
+    if results["planSha256"] != sha256_of(args.plan):
         raise SystemExit("the results were scored against a different plan")
     analysis = analyze_session(plan, results)
     path = args.out / f"analysis-session-{plan['session']}.json"
@@ -1107,6 +1118,8 @@ def promote(plan: dict, analysis: dict) -> list[str]:
 def cmd_promote(args) -> int:
     plan = json.loads(args.plan.read_text())
     analysis = json.loads((args.out / f"analysis-session-{plan['session']}.json").read_text())
+    if analysis["planSha256"] != sha256_of(args.plan):
+        raise SystemExit("the analysis belongs to a different plan")
     print(",".join(promote(plan, analysis)))
     return 0
 
@@ -1115,16 +1128,25 @@ def check_sessions(sessions: list[tuple[dict, dict]]) -> list[str]:
     """What makes two sessions independent and comparable. Returns the reasons they are not."""
     problems = []
     numbers = [p["session"] for p, _ in sessions]
+    if not sessions:
+        return ["no sessions supplied"]
     if len(set(numbers)) < 2:
         problems.append("fewer than two distinct sessions: reproducibility needs session 1 and session 2")
+    elif len(set(numbers)) != len(numbers):
+        problems.append("repeated session number")
     hashes = [a["planSha256"] for _, a in sessions]
     if len(set(hashes)) != len(hashes):
         problems.append("two sessions share a plan")
-    for plan, _ in sessions:
+    for plan, analysis in sessions:
+        if (plan.get("planSha256", analysis["planSha256"]) != analysis["planSha256"]
+                or plan["session"] != analysis.get("session", plan["session"])):
+            problems.append(f"session {plan['session']}: the analysis belongs to a different plan")
         if plan["gate"] != DEFAULT_GATE:
             problems.append(f"session {plan['session']}: the gate in the plan is not the gate in this version of the harness")
     first = sessions[0][0]
     for plan, _ in sessions[1:]:
+        if plan.get("binary", {}).get("sha256") != first.get("binary", {}).get("sha256"):
+            problems.append(f"session {plan['session']}: the binary differs from session {first['session']}")
         if plan["seed"] != first["seed"] or plan["tier"] != first["tier"] or plan["base"] != first["base"]:
             problems.append(f"session {plan['session']}: seed, tier or base flags differ from session {first['session']}")
         for arm, definition in plan["arms"].items():
@@ -1140,7 +1162,9 @@ def check_sessions(sessions: list[tuple[dict, dict]]) -> list[str]:
 def cmd_decide(args) -> int:
     sessions = []
     for number in args.sessions:
-        plan = json.loads((args.out / f"plan-session-{number}.json").read_text())
+        path = args.out / f"plan-session-{number}.json"
+        plan = json.loads(path.read_text())
+        plan["planSha256"] = sha256_of(path)
         analysis = json.loads((args.out / f"analysis-session-{number}.json").read_text())
         sessions.append((plan, analysis))
     gate = DEFAULT_GATE

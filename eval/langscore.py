@@ -30,6 +30,7 @@ from pathlib import Path
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from score import align  # noqa: E402, F401
 
 
 def normalize(text: str) -> list[str]:
@@ -110,40 +111,6 @@ def classify(word: str, english: set[str] | None) -> str:
 def classify_words(words: list[str]) -> list[str]:
     english = english_lexicon()
     return [classify(w, english) for w in words]
-
-
-def align(ref: list[str], hyp: list[str]) -> list[tuple[str, int | None, int | None]]:
-    """Minimum-edit alignment as (op, ref_index, hyp_index) with op in
-    eq / sub / del / ins. Same cost model as `score.levenshtein`."""
-    n, m = len(ref), len(hyp)
-    dist = [[0] * (m + 1) for _ in range(n + 1)]
-    for i in range(1, n + 1):
-        dist[i][0] = i
-    for j in range(1, m + 1):
-        dist[0][j] = j
-    for i in range(1, n + 1):
-        for j in range(1, m + 1):
-            if ref[i - 1] == hyp[j - 1]:
-                dist[i][j] = dist[i - 1][j - 1]
-            else:
-                dist[i][j] = 1 + min(dist[i - 1][j - 1], dist[i - 1][j], dist[i][j - 1])
-    ops: list[tuple[str, int | None, int | None]] = []
-    i, j = n, m
-    while i > 0 or j > 0:
-        if i > 0 and j > 0 and ref[i - 1] == hyp[j - 1] and dist[i][j] == dist[i - 1][j - 1]:
-            ops.append(("eq", i - 1, j - 1))
-            i, j = i - 1, j - 1
-        elif i > 0 and j > 0 and dist[i][j] == dist[i - 1][j - 1] + 1:
-            ops.append(("sub", i - 1, j - 1))
-            i, j = i - 1, j - 1
-        elif i > 0 and dist[i][j] == dist[i - 1][j] + 1:
-            ops.append(("del", i - 1, None))
-            i -= 1
-        else:
-            ops.append(("ins", None, j - 1))
-            j -= 1
-    ops.reverse()
-    return ops
 
 
 def score(reference: str, hypothesis: str) -> dict:

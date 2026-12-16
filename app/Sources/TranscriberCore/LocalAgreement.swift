@@ -122,17 +122,14 @@ public final class LocalAgreement {
     @discardableResult
     public func forceCommit(before absoluteMs: Int) -> [Token] {
         guard let newest = history.last else { return [] }
-        // Skip anything already committed. Retained hypotheses are trimmed by
-        // prefix length, not by time, so filtering only on `absoluteMs` would
-        // re-emit words agreed earlier -- visible as duplicated phrases, and
-        // worst exactly when forcing is frequent.
-        let take = newest.filter { committedEndMs < $0.endMs && $0.endMs <= absoluteMs }
-        guard !take.isEmpty else { return [] }
-
-        let committedNow = monotonic(take)
+        // End times can decrease when words overlap. Only consume a contiguous
+        // prefix: filtering the whole window then dropping that many words
+        // loses a long first word and re-emits the shorter word behind it.
+        let prefix = newest.prefix { $0.endMs <= absoluteMs }
+        guard !prefix.isEmpty else { return [] }
+        let committedNow = monotonic(prefix.filter { $0.endMs > committedEndMs })
         committed.append(contentsOf: committedNow)
-        let consumed = newest.filter { $0.endMs <= absoluteMs }.count
-        history = history.map { Array($0.dropFirst(Swift.min(consumed, $0.count))) }
+        history = history.map { Array($0.dropFirst(prefix.count)) }
         return committedNow
     }
 
@@ -224,11 +221,11 @@ public final class LocalAgreement {
         }
 
         let tail = committed.suffix(8).map(Self.key)
-        var overlap = Swift.min(tail.count, remaining.count)
+        let head = remaining.prefix(tail.count).map(Self.key)
+        var overlap = head.count
         while overlap > 0 {
-            let head = remaining.prefix(overlap).map(Self.key)
-            if Array(tail.suffix(overlap)) == head,
-               !head.contains(where: \.isEmpty),
+            if tail.suffix(overlap).elementsEqual(head.prefix(overlap)),
+               !head.prefix(overlap).contains(where: \.isEmpty),
                remaining[overlap - 1].startMs < boundary + Self.timingSlackMs {
                 break
             }

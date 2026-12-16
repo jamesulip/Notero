@@ -65,17 +65,25 @@ def similarity(raw: str, cleaned: str) -> float:
     the distinction that actually matters here.
     """
     a, b = _letters(raw), _letters(cleaned)
-    if not a and not b:
+    if a == b:
         return 1.0
     if not a or not b:
         return 0.0
-    prev = [0] * (len(b) + 1)
-    for x in a:
-        cur = [0]
-        for j, y in enumerate(b):
-            cur.append(prev[j] + 1 if x == y else max(prev[j + 1], cur[j]))
-        prev = cur
-    return 2 * prev[len(b)] / (len(a) + len(b))
+
+    # Bit-parallel longest common subsequence. A set bit at j means
+    # LCS(prefix, b[:j+1]) is one longer than LCS(prefix, b[:j]).
+    # Each borrow below selects the first match or old rise after the
+    # preceding rise. Counting the new rises recovers the exact DP score.
+    if len(a) < len(b):
+        a, b = b, a
+    matches = {}
+    for j, char in enumerate(b):
+        matches[char] = matches.get(char, 0) | (1 << j)
+    rises = 0
+    for char in a:
+        candidates = rises | matches.get(char, 0)
+        rises = candidates & ~(candidates - ((rises << 1) | 1))
+    return 2 * rises.bit_count() / (len(a) + len(b))
 
 
 def dropped_words(raw: str, cleaned: str, min_length: int = 4) -> list[str]:

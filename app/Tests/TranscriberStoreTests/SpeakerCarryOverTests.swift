@@ -500,3 +500,14 @@ final class SpeakerCarryOverTests: XCTestCase {
         XCTAssertEqual(carried.segments.map(\.speakerId), ["S1", "S2", "S1", "S2"])
     }
 }
+
+private extension TranscriptWriter {
+    /// The same, by recording id, for a caller outside the actor.
+    func carriedSpeakers(segments: [Segment], roster: [SpeakerLabel], for id: UUID,
+                         excluding: Set<UUID> = []) throws -> (segments: [Segment], roster: [SpeakerLabel]) {
+        var descriptor = FetchDescriptor<StoredRecording>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        guard let recording = try modelContext.fetch(descriptor).first else { return (segments, roster) }
+        return carriedSpeakers(segments: segments, roster: roster, on: recording, excluding: excluding)
+    }
+}

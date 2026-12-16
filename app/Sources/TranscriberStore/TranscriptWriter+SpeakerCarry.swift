@@ -111,14 +111,9 @@ extension TranscriptWriter {
     /// What Transcribe Again stores: the new run's segments and roster under the
     /// labels the recording already uses.
     ///
-    /// Same question as `applySpeakers`, asked of a new revision instead of the
-    /// current rows: the evidence is the lines of the latest earlier revision that
-    /// finished with speaker labels (`labelledRows`), set against the lines the new run produced. `excluding` names the
-    /// revisions that are not "earlier": the one being written, and the open
-    /// partial revision of this very job (which has no speakers yet).
-    ///
-    /// Nothing changes where there is nothing to match (no earlier revision, none
-    /// with speakers, no roster): the new run's labels pass through.
+    /// Match against the newest completed revision with labels, excluding
+    /// the revision under construction. With no earlier evidence or no roster
+    /// the new labels pass through.
     func carriedSpeakers(segments: [Segment], roster: [SpeakerLabel],
                          on recording: StoredRecording,
                          excluding: Set<UUID> = []) -> (segments: [Segment], roster: [SpeakerLabel]) {
@@ -160,14 +155,5 @@ extension TranscriptWriter {
             if rows.contains(where: { $0.speakerId != nil }) { return rows }
         }
         return nil
-    }
-
-    /// The same, by recording id, for a caller outside the actor.
-    func carriedSpeakers(segments: [Segment], roster: [SpeakerLabel], for id: UUID,
-                         excluding: Set<UUID> = []) throws -> (segments: [Segment], roster: [SpeakerLabel]) {
-        var descriptor = FetchDescriptor<StoredRecording>(predicate: #Predicate { $0.id == id })
-        descriptor.fetchLimit = 1
-        guard let recording = try modelContext.fetch(descriptor).first else { return (segments, roster) }
-        return carriedSpeakers(segments: segments, roster: roster, on: recording, excluding: excluding)
     }
 }

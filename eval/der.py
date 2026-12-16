@@ -33,9 +33,10 @@ voices that are not machine-generated.
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
+import math
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -113,103 +114,151 @@ def _speakers(segments: list[Segment]) -> list[str]:
     return sorted({s.speaker for s in segments})
 
 
-def _labels(segments: list[Segment], frame: float, n_frames: int,
-            index: dict[str, int]) -> list[int]:
-    """One bitmask of active speakers per frame. A frame belongs to a segment
-    when its centre falls inside it, so segment edges round to the nearest frame."""
-    masks = [0] * n_frames
-    for seg in segments:
-        first = max(0, int(round(seg.start / frame - 0.5)))
-        last = min(n_frames, int(round(seg.end / frame - 0.5)) + 1)
-        bit = 1 << index[seg.speaker]
-        for i in range(first, last):
-            if (i + 0.5) * frame >= seg.start and (i + 0.5) * frame < seg.end:
-                masks[i] |= bit
-    return masks
+def _frame_counts(ref, hyp, ref_ids, hyp_ids, frame, collar, skip_overlap):
+    """Count identical speaker sets in runs between segment or collar edges."""
+    if not math.isfinite(frame) or frame <= 0:
+        raise ValueError("frame must be positive and finite")
+
+    def boundary(t):
+        # First frame whose centre >= t. Compare in seconds just as the
+        # original frame loop did, even at floating-point half-frame ties.
+        i = max(0, int(t / frame))
+        return i + ((i + 0.5) * frame < t)
+
+    events = []
+
+    def interval(start, end, lane, speaker):
+        lo, hi = boundary(start), boundary(end)
+        if lo < hi:
+            events.append((lo, lane, speaker, 1))
+            events.append((hi, lane, speaker, -1))
+
+    for lane, (segments, ids) in enumerate(((ref, ref_ids), (hyp, hyp_ids))):
+        index = {s: i for i, s in enumerate(ids)}
+        for s in segments:
+            interval(s.start, s.end, lane, index[s.speaker])
+            if lane == 0 and collar > 0:
+                for edge in (s.start, s.end):
+                    interval(edge - collar, edge + collar, 2, 0)
+
+    # A speaker can have several overlapping turns. Count it once until
+    # all its turns close. Collars are a third, exclusion-only lane.
+    active = [Counter(), Counter(), Counter()]
+    counts = Counter()
+    last = 0
+    for at, lane, speaker, delta in sorted(events):
+        if at > last and not active[2] and not (skip_overlap and len(active[0]) > 1):
+            counts[frozenset(active[0]), frozenset(active[1])] += at - last
+        active[lane][speaker] += delta
+        if not active[lane][speaker]:
+            del active[lane][speaker]
+        last = at
+    return counts
 
 
-def _scored_frames(ref: list[Segment], n_frames: int, frame: float, collar: float) -> list[bool]:
-    keep = [True] * n_frames
-    if collar <= 0:
-        return keep
-    for seg in ref:
-        for edge in (seg.start, seg.end):
-            lo = max(0, int((edge - collar) / frame))
-            hi = min(n_frames, int((edge + collar) / frame) + 1)
-            for i in range(lo, hi):
-                centre = (i + 0.5) * frame
-                if edge - collar <= centre < edge + collar:
-                    keep[i] = False
-    return keep
+def _assignment(cost):
+    """Rectangular Hungarian algorithm. Each row needs a distinct column.
+
+    Grow a path of zero reduced cost from each unmatched row to a free
+    column. Potentials u, v make the minimum slack zero at each step.
+    Column 0 is the root of the search, outside the input matrix.
+    """
+    n, m = len(cost), len(cost[0])
+    u, v = [0] * (n + 1), [0] * (m + 1)
+    owner, parent = [0] * (m + 1), [0] * (m + 1)
+    for row in range(1, n + 1):
+        owner[0] = row
+        j = 0
+        slack = [math.inf] * (m + 1)
+        visited = set()
+        while owner[j]:
+            visited.add(j)
+            i = owner[j]
+            step = math.inf
+            for k in range(1, m + 1):
+                if k in visited:
+                    continue
+                reduced = cost[i - 1][k - 1] - u[i] - v[k]
+                if reduced < slack[k]:
+                    slack[k], parent[k] = reduced, j
+                if slack[k] < step:
+                    step, next_column = slack[k], k
+            for k in range(m + 1):
+                if k in visited:
+                    u[owner[k]] += step
+                    v[k] -= step
+                else:
+                    slack[k] -= step
+            j = next_column
+        while j:
+            owner[j] = owner[parent[j]]
+            j = parent[j]
+    return {r - 1: j - 1 for j, r in enumerate(owner) if j and r}
+
+
+def optimal_mapping(co: list[list[int]], *, legacy=False) -> dict[int, int | None]:
+    """Maximise shared frames, retaining both scorers' historical tie rules."""
+    if not co:
+        return {}
+    n, m = len(co), len(co[0])
+    if not m:
+        return dict.fromkeys(range(n))
+    if legacy:
+        # First permutation: smallest column per row, with None last.
+        unit = (m + 1) ** n
+        cost = [[-w * unit - (m - h) * (m + 1) ** (n - r - 1)
+                 for h, w in enumerate(row)] for r, row in enumerate(co)]
+    else:
+        # The subset scorer preferred fewer pairs, then the smaller row
+        # mask, then (from last column backwards) unused or the largest row.
+        # Each field is strictly smaller than one unit of the preceding one.
+        columns = [(n + 1) ** h for h in range(m)]
+        masks = (n + 1) ** m
+        pair = (1 << n) * masks
+        unit = (n + 1) * pair
+        cost = [[-w * unit + pair + (1 << r) * masks + (n - r) * columns[h]
+                 for h, w in enumerate(row)] for r, row in enumerate(co)]
+    # Dummy columns allow any number of speakers to go unmatched.
+    for row in cost:
+        row.extend([0] * n)
+    chosen = _assignment(cost)
+    return {r: chosen[r] if chosen[r] < m else None for r in range(n)}
+
+
+def _statistics(ref, hyp, frame, collar, skip_overlap=False, *, legacy=False):
+    ref_ids, hyp_ids = _speakers(ref), _speakers(hyp)
+    counts = _frame_counts(ref, hyp, ref_ids, hyp_ids, frame, collar, skip_overlap)
+    co = [[0] * len(hyp_ids) for _ in ref_ids]
+    ref_time = [0] * len(ref_ids)
+    for (rs, hs), count in counts.items():
+        for r in rs:
+            ref_time[r] += count
+            for h in hs:
+                co[r][h] += count
+
+    mapping = optimal_mapping(co, legacy=legacy)
+    parts = {"single": [0] * 4, "overlap": [0] * 4}
+    ov_ref = ov_hit = hyp_ov = 0
+    for (rs, hs), count in counts.items():
+        nr, nh = len(rs), len(hs)
+        correct = sum(mapping[r] in hs for r in rs)
+        region = parts["overlap" if nr >= 2 else "single"]
+        region[0] += nr * count
+        region[1] += max(0, nr - nh) * count
+        region[2] += max(0, nh - nr) * count
+        region[3] += (min(nr, nh) - correct) * count
+        ov_ref += count * (nr >= 2)
+        hyp_ov += count * (nh >= 2)
+        ov_hit += count * (nr >= 2 and nh >= 2)
+    parts["all"] = list(map(sum, zip(parts["single"], parts["overlap"])))
+    labels = {ref_ids[r]: hyp_ids[h] if h is not None else None for r, h in mapping.items()}
+    return ref_ids, hyp_ids, co, ref_time, labels, parts, ov_ref, hyp_ov, ov_hit
 
 
 def score(ref: list[Segment], hyp: list[Segment], *, collar: float = 0.25,
           frame: float = 0.01) -> Score:
-    ref_ids, hyp_ids = _speakers(ref), _speakers(hyp)
-    ref_index = {s: i for i, s in enumerate(ref_ids)}
-    hyp_index = {s: i for i, s in enumerate(hyp_ids)}
-    horizon = max([s.end for s in ref] + [s.end for s in hyp] + [0.0])
-    n_frames = int(horizon / frame) + 1
-
-    ref_mask = _labels(ref, frame, n_frames, ref_index)
-    hyp_mask = _labels(hyp, frame, n_frames, hyp_index)
-    keep = _scored_frames(ref, n_frames, frame, collar)
-
-    # Seconds of co-occurrence for every (ref speaker, hyp speaker) pair.
-    overlap = [[0] * len(hyp_ids) for _ in ref_ids]
-    for i in range(n_frames):
-        if not keep[i] or not ref_mask[i] or not hyp_mask[i]:
-            continue
-        for r in range(len(ref_ids)):
-            if ref_mask[i] >> r & 1:
-                for h in range(len(hyp_ids)):
-                    if hyp_mask[i] >> h & 1:
-                        overlap[r][h] += 1
-
-    mapping = _best_mapping(overlap, len(ref_ids), len(hyp_ids))
-
-    total = missed = false_alarm = confusion = 0
-    for i in range(n_frames):
-        if not keep[i]:
-            continue
-        n_ref = bin(ref_mask[i]).count("1")
-        n_hyp = bin(hyp_mask[i]).count("1")
-        correct = sum(
-            1 for r, h in mapping.items()
-            if h is not None and ref_mask[i] >> r & 1 and hyp_mask[i] >> h & 1
-        )
-        total += n_ref
-        missed += max(0, n_ref - n_hyp)
-        false_alarm += max(0, n_hyp - n_ref)
-        confusion += min(n_ref, n_hyp) - correct
-
-    return Score(
-        total=total * frame, missed=missed * frame, false_alarm=false_alarm * frame,
-        confusion=confusion * frame, ref_speakers=len(ref_ids), hyp_speakers=len(hyp_ids),
-        mapping={ref_ids[r]: (hyp_ids[h] if h is not None else None) for r, h in mapping.items()},
-    )
-
-
-def _best_mapping(overlap: list[list[int]], n_ref: int, n_hyp: int) -> dict[int, int | None]:
-    """Injective ref -> hyp assignment maximising shared time.
-
-    Exhaustive over permutations, which is fine for meetings (a handful of
-    speakers) and keeps this file free of a Hungarian implementation to get
-    wrong. A reference speaker may map to nothing when the hypothesis has fewer.
-    """
-    if n_ref == 0:
-        return {}
-    pool: list[int | None] = list(range(n_hyp)) + [None] * n_ref
-    best_total, best = -1, {r: None for r in range(n_ref)}
-    seen: set[tuple] = set()
-    for choice in itertools.permutations(pool, n_ref):
-        if choice in seen:
-            continue
-        seen.add(choice)
-        total = sum(overlap[r][h] for r, h in enumerate(choice) if h is not None)
-        if total > best_total:
-            best_total, best = total, dict(enumerate(choice))
-    return best
+    refs, hyps, _, _, mapping, parts, *_ = _statistics(ref, hyp, frame, collar, legacy=True)
+    return Score(*(v * frame for v in parts["all"]), len(refs), len(hyps), mapping)
 
 
 # --- command line ------------------------------------------------------------

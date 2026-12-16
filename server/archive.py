@@ -17,9 +17,10 @@ import logging
 import struct
 from pathlib import Path
 
+from .session import SAMPLE_RATE, bytes_to_ms
+
 log = logging.getLogger("asr.archive")
 
-SAMPLE_RATE = 16_000
 CHANNELS = 1
 BITS = 16
 
@@ -39,14 +40,14 @@ class WavArchiver:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = open(self.path, "wb")
+        self._file = open(self.path, "xb")
         self._file.write(_riff_header(0))     # placeholder, rewritten on close
         self._bytes = 0
         self._closed = False
 
     @property
     def duration_ms(self) -> int:
-        return int(self._bytes / (SAMPLE_RATE * CHANNELS * BITS // 8) * 1000)
+        return bytes_to_ms(self._bytes)
 
     async def write(self, pcm: bytes) -> None:
         if self._closed:

@@ -16,7 +16,7 @@ public enum SearchService {
     public static func search(_ query: String, in context: ModelContext,
                               limit: Int = 80) throws -> [SearchHit] {
         let terms = TextSearch.terms(query)
-        guard !terms.isEmpty else { return [] }
+        guard limit > 0, !terms.isEmpty else { return [] }
 
         // Longest term is the most selective; it is also the cheapest guess
         // available without keeping term frequencies.
@@ -29,18 +29,18 @@ public enum SearchService {
 
         var hits: [SearchHit] = []
         for recording in try context.fetch(descriptor) {
-            hits.append(contentsOf: matches(in: recording, terms: terms))
+            hits.append(contentsOf: matches(in: recording, terms: terms, limit: limit - hits.count))
             if hits.count >= limit { break }
         }
-        return Array(hits.prefix(limit))
+        return hits
     }
 
-    static func matches(in recording: StoredRecording, terms: [String]) -> [SearchHit] {
+    private static func matches(in recording: StoredRecording, terms: [String], limit: Int) -> [SearchHit] {
         var out: [SearchHit] = []
 
         func add(scope: SearchScope, id: UUID, text: String, atMs: Int?,
                  segmentId: UUID?) {
-            guard let matches = TextSearch.matchAll(terms, in: text) else { return }
+            guard out.count < limit, let matches = TextSearch.matchAll(terms, in: text) else { return }
             let snippet = TextSearch.snippet(text, matches: matches)
             out.append(SearchHit(
                 id: id, recordingId: recording.id, recordingTitle: recording.title,
@@ -53,9 +53,11 @@ public enum SearchService {
         add(scope: .title, id: recording.id, text: recording.title,
             atMs: nil, segmentId: nil)
 
+        guard out.count < limit else { return out }
         for segment in recording.transcript?.orderedSegments ?? [] {
             add(scope: .transcript, id: segment.id, text: segment.displayText,
                 atMs: segment.startMs, segmentId: segment.id)
+            if out.count == limit { return out }
         }
         if !recording.summary.isEmpty {
             add(scope: .note, id: recording.id, text: recording.summary,

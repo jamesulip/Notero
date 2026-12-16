@@ -59,15 +59,15 @@ public enum WorkingCopyPolicy {
     /// Whether the archive holds all of the working copy's audio, so that
     /// deleting the copy loses nothing the archive cannot rebuild.
     public static func archiveCovers(archiveMs: Int?, workingCopyMs: Int) -> Bool {
-        guard let archiveMs else { return false }
-        return archiveMs + toleranceMs(archiveMs: archiveMs) >= workingCopyMs
+        guard let archiveMs, archiveMs > 0, workingCopyMs >= 0 else { return false }
+        return workingCopyMs - archiveMs <= toleranceMs(archiveMs: archiveMs)
     }
 
     /// Whether a working copy is short of the archive it came from, which is
     /// what a writer that stopped early (a full disk) leaves behind.
     public static func isTruncated(workingCopyMs: Int, archiveMs: Int?) -> Bool {
-        guard let archiveMs else { return false }
-        return archiveMs > workingCopyMs + toleranceMs(archiveMs: archiveMs)
+        guard let archiveMs, archiveMs > 0, workingCopyMs >= 0 else { return false }
+        return archiveMs - workingCopyMs > toleranceMs(archiveMs: archiveMs)
     }
 
     /// Which lanes a job on a recording should read, and what to tell the person if
@@ -128,8 +128,12 @@ public enum WorkingCopyPolicy {
         probe: @Sendable (URL) async -> Int?
     ) async -> Bool {
         guard FileManager.default.fileExists(atPath: workingCopy.path) else { return true }
+        // Failure to map a damaged or temporarily inaccessible file is
+        // not evidence that its contents are disposable.
         guard let copy = try? MappedPCM(contentsOf: workingCopy), copy.sampleCount > 0 else {
-            return true
+            // URL resource values can cache a zero size from before capture.
+            let attributes = try? FileManager.default.attributesOfItem(atPath: workingCopy.path)
+            return attributes?[.size] as? Int == 0
         }
         guard let archive else { return false }
         return archiveCovers(archiveMs: await probe(archive), workingCopyMs: copy.durationMs)

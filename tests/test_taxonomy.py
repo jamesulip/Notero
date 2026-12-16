@@ -863,3 +863,17 @@ def test_score_py_guard_reads_the_dict_manifest_form_too(tmp_path, capsys):
     finally:
         sys.argv = old
     assert "tagged-text or JSON references" in capsys.readouterr().err
+
+
+def test_plain_references_inside_items_manifest_match_array_form(tmp_path):
+    # 4b6d86c guarded tagged references in both forms but still iterated
+    # the outer dictionary when a plain reference passed the guard.
+    manifest, hyp = make_flow(tmp_path)
+    items = json.loads(manifest.read_text())
+    for k in range(1, len(items) + 1):
+        manifest.write_text(json.dumps(items[:k]))
+        expected = run_score(str(hyp), "--manifest", str(manifest))
+        manifest.write_text(json.dumps({"items": items[:k]}))
+        assert run_score(str(hyp), "--manifest", str(manifest)) == expected
+        assert run_score(str(hyp), "--manifest", str(manifest),
+                         "--taxonomy-out", str(tmp_path / "tax")).startswith(expected)

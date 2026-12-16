@@ -60,6 +60,7 @@ from pathlib import Path
 
 EVAL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EVAL_DIR))
+from fixtures import sha256_of as sha256_file  # noqa: E402
 
 import langscore  # noqa: E402
 import score as pooled  # noqa: E402
@@ -115,41 +116,7 @@ TIE_BREAKS = {"default": ("sub", "del", "ins"), "del-ins-sub": ("del", "ins", "s
 
 
 def align(ref: list[str], hyp: list[str], tie_break: str = "default") -> list[tuple]:
-    if tie_break == "default":
-        return langscore.align(ref, hyp)
-    order = TIE_BREAKS[tie_break]
-    n, m = len(ref), len(hyp)
-    dist = [[0] * (m + 1) for _ in range(n + 1)]
-    for i in range(1, n + 1):
-        dist[i][0] = i
-    for j in range(1, m + 1):
-        dist[0][j] = j
-    for i in range(1, n + 1):
-        for j in range(1, m + 1):
-            dist[i][j] = dist[i - 1][j - 1] if ref[i - 1] == hyp[j - 1] else 1 + min(
-                dist[i - 1][j - 1], dist[i - 1][j], dist[i][j - 1])
-    ops: list[tuple] = []
-    i, j = n, m
-    while i > 0 or j > 0:
-        if i > 0 and j > 0 and ref[i - 1] == hyp[j - 1] and dist[i][j] == dist[i - 1][j - 1]:
-            ops.append(("eq", i - 1, j - 1))
-            i, j = i - 1, j - 1
-            continue
-        for kind in order:
-            if kind == "sub" and i > 0 and j > 0 and dist[i][j] == dist[i - 1][j - 1] + 1:
-                ops.append(("sub", i - 1, j - 1))
-                i, j = i - 1, j - 1
-                break
-            if kind == "del" and i > 0 and dist[i][j] == dist[i - 1][j] + 1:
-                ops.append(("del", i - 1, None))
-                i -= 1
-                break
-            if kind == "ins" and j > 0 and dist[i][j] == dist[i][j - 1] + 1:
-                ops.append(("ins", None, j - 1))
-                j -= 1
-                break
-    ops.reverse()
-    return ops
+    return pooled.align(ref, hyp, order=TIE_BREAKS[tie_break])
 
 
 # ------------------------------------------------------------------ configuration
@@ -160,14 +127,6 @@ def load_config(path: Path | None = None) -> dict:
     cfg = dict(cfg)
     cfg["fingerprintSha256"] = hashlib.sha256(canonical.encode()).hexdigest()
     return cfg
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 # ------------------------------------------------------------------ small helpers

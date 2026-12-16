@@ -113,17 +113,24 @@ Build it with `swift build -c release` before you start the server.
 microphone, streams the audio to `/ws`, and shows the partial text and the
 committed text.
 
+Send PCM only after the server confirms `listening`. A disconnected session
+can resume for 120 seconds with its original ID and last received segment ID.
+An attached session returns `session_busy`. A finished session or an existing
+archive returns `session_exists`. Start a new recording with a fresh ID.
+The client buffers up to 30 seconds while reconnecting, reports lost audio,
+and waits for the final transcript and `idle` on stop.
+
 ## Tests
 
 ```bash
 ./.venv/bin/pip install -r requirements-dev.txt
 ./.venv/bin/python -m pytest -q
+node --test tests/*.test.mjs
 ```
 
-There are 75 tests in `tests/`: `test_cleanup.py`, `test_commit.py`,
-`test_models.py`, `test_persistence.py`, `test_protocol.py`,
-`test_scheduler.py` and `test_session.py`. They need no model weights and no
-microphone.
+The Python suite exercises the server and evaluation harness. The Node 24 tests
+exercise the capture page and audio worklet with simulated devices and sockets.
+Neither suite needs model weights or microphone access.
 
 ## Retention
 
@@ -133,8 +140,8 @@ One hour of one session archives approximately 115 MB of audio.
 curl -X POST "http://127.0.0.1:8000/maintenance/retention?days=30"
 ```
 
-This request deletes each session that is older than `days`, its segments and
-its WAV files. **Nothing calls this endpoint automatically.** Add it to a
+This request skips live and resumable sessions. It deletes older inactive
+sessions, their segments and their WAV files. **Nothing calls this endpoint automatically.** Add it to a
 launchd timer or to a cron job.
 
 The server writes its data to `data/`, which is not in git.

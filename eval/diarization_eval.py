@@ -47,6 +47,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixtures import sha256_of as sha256  # noqa: E402
 import der  # noqa: E402
 import diarization_metrics as dm  # noqa: E402
 
@@ -74,14 +75,6 @@ SECONDARY = [dm.Rules(collar=0.0), dm.Rules(skip_overlap=True)]
 
 
 # --- preparation -----------------------------------------------------------------
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
 
 def to_wav16(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)

@@ -444,3 +444,119 @@ def test_session_language_reaches_the_adapter():
                 break
     assert main_module.adapter.languages_seen == ["es"], \
         f"adapter saw {main_module.adapter.languages_seen}"
+
+
+async def test_generated_replay_cursors_match_ordered_suffix_even_with_id_gaps():
+    from random import Random
+
+    rng = Random(341)
+    replayed = []
+
+    async def send(payload):
+        replayed.append(payload["segment"]["id"])
+
+    pipeline = main_module.Pipeline(_Session("resume"), send, vad=FakeVAD())
+    for size in (0, 1, 20, 500):
+        ids = sorted(rng.sample(range(1000), size))
+        pipeline.segments = [{"id": i} for i in ids]
+        for cursor in [-1, 0, 1001, *ids[::5]]:
+            replayed.clear()
+            await pipeline.replay(cursor)
+            assert replayed == [i for i in ids if i > cursor]
+
+
+async def test_empty_decode_windows_are_counted_and_preserve_provisional_text(monkeypatch, caplog):
+    """77efc4a exposed empty decode windows that had been silently dropped."""
+    class EmptyScheduler:
+        async def submit(self, *_):
+            return Result()
+
+    async def send(_):
+        pass
+
+    monkeypatch.setattr(main_module, "scheduler", EmptyScheduler())
+    pipeline = main_module.Pipeline(_Session("missing"), send, vad=FakeVAD())
+    pipeline.commit.insert([Token("word", 0, 20)])
+    for i in range(1, 10):
+        pipeline.session.push_audio(second_of(i))
+        await pipeline._hop()
+        assert pipeline.session.stats.empty_results == i
+        assert pipeline.commit.partial == "word"
+    assert sum("returned no text" in r.message for r in caplog.records) == 9
+
+
+def test_bad_controls_do_not_leak_or_steal_the_only_session_slot():
+    start = {"type": "start", "session_id": "one"}
+    with make_client(max_sessions=1) as client:
+        with client.websocket_connect("/ws") as owner:
+            for control in [None, [], 1, "start", dict(start, prompt=["x"]),
+                            dict(start, language={"tl": True}), dict(start, language=[])]:
+                owner.send_json(control)
+                assert owner.receive_json()["type"] == "error"
+                assert main_module.scheduler.active_sessions == 0
+            owner.send_json(start)
+            assert owner.receive_json()["state"] == "listening"
+            with client.websocket_connect("/ws") as second:
+                second.send_json(start)
+                assert second.receive_json()["code"] == "session_busy"
+            assert main_module.registry.get("one").detached_at is None
+            assert client.delete("/sessions/one").status_code == 409
+            owner.send_bytes(second_of(0))
+            drain(owner, 3)
+
+        with client.websocket_connect("/ws") as resumed:
+            for cursor in ("not-a-number", [1], {"id": 0}, [], False, 2.5):
+                resumed.send_json(dict(start, last_segment_id=cursor))
+                assert resumed.receive_json()["code"] == "bad_last_segment_id"
+            resumed.send_json(start)
+            assert resumed.receive_json()["state"] == "listening"
+
+
+def test_finished_and_orphaned_recordings_cannot_be_overwritten(tmp_path, monkeypatch):
+    from server.archive import WavArchiver
+    from server.store import Store
+
+    db = Store(tmp_path / "test.db")
+    with make_client(max_sessions=1) as client:
+        monkeypatch.setattr(main_module, "store", db)
+        monkeypatch.setattr(main_module, "AUDIO_DIR", tmp_path)
+        monkeypatch.setattr(main_module, "WavArchiver", WavArchiver)
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "start", "session_id": "done"})
+            assert ws.receive_json()["state"] == "listening"
+            ws.send_bytes(second_of(0))
+            drain(ws, 3)
+            ws.send_json({"type": "stop"})
+            while ws.receive_json().get("state") != "idle":
+                pass
+            saved = db.get_segments("done")
+            assert saved
+            (tmp_path / "done.wav").rename(tmp_path / "orphan.wav")
+            audio = (tmp_path / "orphan.wav").read_bytes()
+            for sid in ("done", "orphan"):
+                ws.send_json({"type": "start", "session_id": sid})
+                assert ws.receive_json()["code"] == "session_exists"
+                assert main_module.scheduler.active_sessions == 0
+            assert db.get_segments("done") == saved
+            assert (tmp_path / "orphan.wav").read_bytes() == audio
+            assert not (tmp_path / "done.wav").exists()
+    db.close()
+
+
+async def test_reaper_skips_a_session_that_reattached_during_another_flush():
+    registry = SessionRegistry(grace_seconds=0)
+    reaped = []
+
+    class Pipeline:
+        async def on_reap(self):
+            reaped.append(self)
+            registry.attach("second")
+
+    first, second = Pipeline(), Pipeline()
+    registry.put("first", first)
+    registry.put("second", second)
+    registry.detach("first")
+    registry.detach("second")
+    await registry._reap_expired()
+    assert reaped == [first]
+    assert registry.get("second").pipeline is second

@@ -6,6 +6,7 @@ on:
   push:
     paths:
       - "server/**"
+      - "client/**"
       - "tests/**"
       # The regression harness and the committed baselines are tested by tests/ and read
       # by those tests; before this line a change to eval/*.py ran no check at all.
@@ -16,6 +17,7 @@ on:
   pull_request:
     paths:
       - "server/**"
+      - "client/**"
       - "tests/**"
       - "eval/**"
       - "requirements*.txt"
@@ -51,5 +53,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -c requirements.txt fastapi numpy -r requirements-dev.txt
 
-      - name: Test
+      - name: Test server and evaluation
         run: python -m pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Test browser client and PCM worklet
+        run: node --test tests/*.test.mjs

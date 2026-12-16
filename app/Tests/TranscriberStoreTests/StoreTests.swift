@@ -299,6 +299,67 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(missing.modelId, "large-v3", "an unknown revision falls back to the latest")
     }
 
+    // 2753fd9 and e9f8cba. Generate sparse revision numbers in a different
+    // order from their timestamps. Export must select the requested rows,
+    // and merging a voice must repair those rows in every revision.
+    func testRevisionExportAndSpeakerMergeAcrossEverySelection() throws {
+        let context = try makeContext()
+        for retired in ["S1", "S2"] {
+            let recording = try seed(context)
+            let target = retired == "S1" ? "S2" : "S1"
+            let revisions = [7, 3, 12, 4]
+            for number in revisions {
+                let transcript = StoredTranscript(revision: number, modelId: "m-\(number)", language: "tl")
+                context.insert(transcript)
+                transcript.recording = recording
+                for index in 0..<number {
+                    let line = StoredSegment(index: index, startMs: index * 1000,
+                                             endMs: index * 1000 + 900,
+                                             text: "revision-\(number)-line-\(index)",
+                                             speakerId: index.isMultiple(of: 2) ? retired : target)
+                    context.insert(line)
+                    line.transcript = transcript
+                }
+            }
+            try context.save()
+            let source = try XCTUnwrap(recording.speakers?.first { $0.speakerId == retired })
+            let destination = try XCTUnwrap(recording.speakers?.first { $0.speakerId == target })
+            try RecordingStore.merge(source, into: destination, in: context)
+            let new = try RecordingStore.addSpeaker(named: "New", to: recording, in: context)
+            for requested in 0...13 {
+                let document = RecordingStore.document(for: recording, revision: requested)
+                XCTAssertEqual(Set(document.segments.compactMap(\.speakerId)), [target])
+                XCTAssertFalse(document.segments.contains { $0.speakerId == new.speakerId })
+                if requested == 1 {
+                    XCTAssertEqual(document.segments.count, 2)
+                    continue
+                }
+                let selected = revisions.contains(requested) ? requested : 12
+                XCTAssertEqual(document.modelId, "m-\(selected)")
+                XCTAssertEqual(document.segments.map(\.text),
+                               (0..<selected).map { "revision-\(selected)-line-\($0)" })
+                for format in ExportFormat.allCases {
+                    let text = Exporter.render(format, document: document)
+                    XCTAssertTrue(text.contains("revision-\(selected)-line-0"))
+                }
+            }
+        }
+    }
+
+    func testMergingSpeakersFromDifferentRecordingsChangesNeither() throws {
+        let context = try makeContext()
+        let first = try seed(context)
+        let second = try seed(context)
+        let source = try XCTUnwrap(first.speakers?.first { $0.speakerId == "S1" })
+        let target = try XCTUnwrap(second.speakers?.first { $0.speakerId == "S2" })
+        try RecordingStore.merge(source, into: target, in: context)
+        for recording in [first, second] {
+            XCTAssertEqual(recording.speakers?.count, 2)
+            XCTAssertEqual(recording.transcript?.orderedSegments.map(\.speakerId), ["S1", "S2"])
+        }
+        XCTAssertEqual(target.speechMs, 3_000)
+    }
+
     // MARK: - Bookmarks
 
     func testBookmarksKeepTimestampsNotAudio() throws {

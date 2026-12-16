@@ -110,32 +110,30 @@ public enum TextSearch {
     ) -> (text: String, highlights: [Range<String.Index>]) {
         guard let first = matches.first else { return (text, []) }
 
+        let context = max(0, context)
         let lower = text.index(first.lowerBound, offsetBy: -context,
                                limitedBy: text.startIndex) ?? text.startIndex
         let upper = text.index(first.upperBound, offsetBy: context,
                                limitedBy: text.endIndex) ?? text.endIndex
         // Do not cut mid-word: back off to whitespace on each side when we are
         // not already at the ends of the string.
-        let start = lower == text.startIndex ? lower : (nextBoundary(text, from: lower, forward: true) ?? lower)
-        let end = upper == text.endIndex ? upper : (nextBoundary(text, from: upper, forward: false) ?? upper)
-        guard start < end else { return (text, matches) }
+        let start = lower == text.startIndex ? lower :
+            min(first.lowerBound, nextBoundary(text, from: lower, forward: true) ?? lower)
+        let end = upper == text.endIndex ? upper :
+            max(first.upperBound, nextBoundary(text, from: upper, forward: false) ?? upper)
 
-        var window = String(text[start..<end])
-        var prefixLength = 0
-        if start > text.startIndex { window = "…" + window; prefixLength = 1 }
-        if end < text.endIndex { window += "…" }
+        let prefix = start > text.startIndex ? "…" : ""
+        let window = prefix + text[start..<end] + (end < text.endIndex ? "…" : "")
 
-        // Rebase by offset. Cheaper and less fragile than re-searching, which
-        // could land on a different occurrence inside the window.
-        let base = text.distance(from: text.startIndex, to: start) - prefixLength
+        // Only rebase fully visible matches. Measure within the original slice
+        // to avoid rescanning the document for every hit or highlighting an ellipsis.
+        func rebase(_ index: String.Index) -> String.Index {
+            let offset = text.utf8.distance(from: start, to: index) + prefix.utf8.count
+            return window.utf8.index(window.startIndex, offsetBy: offset)
+        }
         var rebased: [Range<String.Index>] = []
-        for match in matches {
-            let lowerOffset = text.distance(from: text.startIndex, to: match.lowerBound) - base
-            let upperOffset = text.distance(from: text.startIndex, to: match.upperBound) - base
-            guard lowerOffset >= 0, upperOffset <= window.count, lowerOffset < upperOffset else { continue }
-            let low = window.index(window.startIndex, offsetBy: lowerOffset)
-            let high = window.index(window.startIndex, offsetBy: upperOffset)
-            rebased.append(low..<high)
+        for match in matches where start <= match.lowerBound && match.upperBound <= end && !match.isEmpty {
+            rebased.append(rebase(match.lowerBound)..<rebase(match.upperBound))
         }
         return (window, rebased)
     }

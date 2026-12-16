@@ -40,7 +40,6 @@ What the numbers are, and are not:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -55,6 +54,7 @@ from pathlib import Path
 
 EVAL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EVAL_DIR))
+from fixtures import sha256_of  # noqa: E402
 
 import benchstats as bs  # noqa: E402
 import regresslib as rl  # noqa: E402
@@ -506,14 +506,6 @@ def format_comparison(result: dict) -> str:
 # --------------------------------------------------------------------------
 # Running binaries (not unit-tested: needs a model)
 # --------------------------------------------------------------------------
-
-def sha256_of(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
 
 def file_identity(path: Path) -> dict:
     stat = path.stat()

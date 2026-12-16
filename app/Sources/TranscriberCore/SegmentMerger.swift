@@ -45,11 +45,15 @@ public enum SegmentMerger {
     public static func dominantSpeaker(
         startMs: Int, endMs: Int, spans: [SpeakerSpan], minShare: Double
     ) -> (speakerId: String, share: Double)? {
+        winner(startMs: startMs, endMs: endMs, spans: spans[...], minShare: minShare)
+    }
+
+    fileprivate static func winner(
+        startMs: Int, endMs: Int, spans: ArraySlice<SpeakerSpan>, minShare: Double
+    ) -> (speakerId: String, share: Double)? {
         let span = max(1, endMs - startMs)
         var totals: [String: Int] = [:]
         for candidate in spans {
-            // Sorted input means we can stop once spans start after us.
-            if candidate.startMs >= endMs { break }
             let overlap = candidate.overlapMs(startMs: startMs, endMs: endMs)
             if overlap > 0 { totals[candidate.speakerId, default: 0] += overlap }
         }
@@ -68,12 +72,12 @@ public enum SegmentMerger {
         policy: SegmentPolicy = .default
     ) -> [Segment] {
         guard !spans.isEmpty else { return segments }
-        let sorted = spans.sorted { $0.startMs < $1.startMs }
+        let index = OverlapIndex(spans)
         return segments.map { segment in
             var copy = segment
-            copy.speakerId = dominantSpeaker(
+            copy.speakerId = index.dominantSpeaker(
                 startMs: segment.startMs, endMs: segment.endMs,
-                spans: sorted, minShare: policy.minSpeakerShare
+                minShare: policy.minSpeakerShare
             )?.speakerId
             return copy
         }
@@ -94,7 +98,7 @@ public enum SegmentMerger {
         policy: SegmentPolicy = .default
     ) -> [Segment] {
         guard !tokens.isEmpty else { return [] }
-        let sortedSpans = spans.sorted { $0.startMs < $1.startMs }
+        let speakers = OverlapIndex(spans)
 
         var out: [Segment] = []
         var bucket: [Token] = []
@@ -123,9 +127,9 @@ public enum SegmentMerger {
         }
 
         for token in tokens {
-            let speaker = sortedSpans.isEmpty ? nil : dominantSpeaker(
+            let speaker = spans.isEmpty ? nil : speakers.dominantSpeaker(
                 startMs: token.startMs, endMs: token.endMs,
-                spans: sortedSpans, minShare: policy.minSpeakerShare
+                minShare: policy.minSpeakerShare
             )?.speakerId
 
             if let last = bucket.last {
@@ -196,5 +200,14 @@ public enum SegmentMerger {
                          speechMs: speech[label] ?? 0)
         }
         return (renamed, roster)
+    }
+}
+
+extension OverlapIndex where Element == SpeakerSpan {
+    package func dominantSpeaker(
+        startMs: Int, endMs: Int, minShare: Double
+    ) -> (speakerId: String, share: Double)? {
+        SegmentMerger.winner(startMs: startMs, endMs: endMs,
+                             spans: candidates(startMs: startMs, endMs: endMs), minShare: minShare)
     }
 }

@@ -38,15 +38,13 @@ public enum RecordingStore {
 
     /// Removes the row and the audio behind it.
     ///
-    /// The file is deleted first: a cascade that succeeds while the unlink
-    /// fails leaves an orphan nothing will ever reference again, and those
-    /// accumulate at ~115 MB an hour.
+    /// A failed database save must leave the audio available for recovery.
+    /// Once the row is gone, file cleanup remains best-effort.
     public static func delete(_ recording: StoredRecording, in context: ModelContext) throws {
-        if let url = recording.audioURL {
-            try? FileManager.default.removeItem(at: url)
-        }
+        let name = recording.audioFileName
         context.delete(recording)
         try context.save()
+        if let name { Paths.removeRecording(name, under: Paths.recordings) }
     }
 
     // MARK: - Seeing another context's save
@@ -267,7 +265,7 @@ public enum RecordingStore {
 
     /// Ensures a `StoredSpeaker` row exists for every label the diarizer used,
     /// leaving names the user already chose alone.
-    public static func syncSpeakers(_ roster: [SpeakerLabel],
+    public nonisolated static func syncSpeakers(_ roster: [SpeakerLabel],
                                     on recording: StoredRecording,
                                     in context: ModelContext) {
         var existing = Dictionary(
@@ -312,7 +310,7 @@ public enum RecordingStore {
     public static func merge(_ speaker: StoredSpeaker, into target: StoredSpeaker,
                              in context: ModelContext) throws {
         guard speaker !== target, speaker.speakerId != target.speakerId,
-              let recording = target.recording else { return }
+              let recording = target.recording, speaker.recording?.id == recording.id else { return }
         // Every revision, not only the current one: an earlier revision is the
         // evidence that carries names into the next run (`labelledRows`), and a
         // merged-away label left there could be reused by `addSpeaker` and hand
@@ -494,7 +492,7 @@ public enum RecordingStore {
     }
 
     /// Rebuilds the flattened search text. Called after any transcript or note edit.
-    public static func reindex(_ recording: StoredRecording) {
+    public nonisolated static func reindex(_ recording: StoredRecording) {
         var parts = [recording.title, recording.summary, recording.body]
         parts.append(contentsOf: (recording.transcript?.orderedSegments ?? []).map(\.displayText))
         parts.append(contentsOf: (recording.items ?? []).map(\.text))

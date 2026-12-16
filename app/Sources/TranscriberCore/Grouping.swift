@@ -27,30 +27,20 @@ public enum TranscriptGrouping {
         maxBlockMs: Int = 60_000
     ) -> [TranscriptBlock] {
         var out: [TranscriptBlock] = []
-        var bucket: [Segment] = []
-
-        func flush() {
-            guard let first = bucket.first, let last = bucket.last else { return }
-            out.append(TranscriptBlock(
-                id: first.id,
-                speakerId: first.speakerId,
-                startMs: first.startMs,
-                endMs: max(last.endMs, first.startMs + 1),
-                segments: bucket
-            ))
-            bucket.removeAll()
-        }
-
         for segment in segments.sorted(by: { $0.startMs < $1.startMs }) {
-            if let last = bucket.last, let first = bucket.first {
-                let sameSpeaker = last.speakerId == segment.speakerId
-                let gap = segment.startMs - last.endMs
-                let span = segment.endMs - first.startMs
-                if !sameSpeaker || gap > maxGapMs || span > maxBlockMs { flush() }
+            // A nested turn must not shorten the block or manufacture a gap.
+            if let i = out.indices.last, out[i].speakerId == segment.speakerId,
+               segment.startMs - out[i].endMs <= maxGapMs,
+               max(segment.endMs, out[i].endMs) - out[i].startMs <= maxBlockMs {
+                out[i].segments.append(segment)
+                out[i].endMs = max(out[i].endMs, segment.endMs)
+            } else {
+                out.append(TranscriptBlock(
+                    id: segment.id, speakerId: segment.speakerId, startMs: segment.startMs,
+                    endMs: max(segment.endMs, segment.startMs + 1), segments: [segment]
+                ))
             }
-            bucket.append(segment)
         }
-        flush()
         return out
     }
 
@@ -58,21 +48,8 @@ public enum TranscriptGrouping {
     /// search, for the same reason as `segmentIndex`: the follower asks on
     /// every player tick.
     public static func blockIndex(at ms: Int, in blocks: [TranscriptBlock]) -> Int? {
-        guard !blocks.isEmpty else { return nil }
-        var low = 0
-        var high = blocks.count - 1
-        var best: Int?
-        while low <= high {
-            let mid = (low + high) / 2
-            if blocks[mid].startMs <= ms {
-                best = mid
-                low = mid + 1
-            } else {
-                high = mid - 1
-            }
-        }
-        guard let best, blocks[best].contains(ms: ms) else { return nil }
-        return best
+        let next = blocks.partitionPoint { $0.startMs > ms }
+        return next > 0 && blocks[next - 1].contains(ms: ms) ? next - 1 : nil
     }
 
     /// The segment playing at `ms`, or the last one before it.
@@ -80,19 +57,7 @@ public enum TranscriptGrouping {
     /// Binary search rather than a scan: this runs on every player tick, and a
     /// two-hour meeting is tens of thousands of segments.
     public static func segmentIndex(at ms: Int, in segments: [Segment]) -> Int? {
-        guard !segments.isEmpty else { return nil }
-        var low = 0
-        var high = segments.count - 1
-        var best: Int?
-        while low <= high {
-            let mid = (low + high) / 2
-            if segments[mid].startMs <= ms {
-                best = mid
-                low = mid + 1
-            } else {
-                high = mid - 1
-            }
-        }
-        return best
+        let next = segments.partitionPoint { $0.startMs > ms }
+        return next > 0 ? next - 1 : nil
     }
 }

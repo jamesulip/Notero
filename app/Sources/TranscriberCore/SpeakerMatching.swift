@@ -147,31 +147,12 @@ public enum SpeakerMatching {
 
     /// Milliseconds shared by each (old label, new label) pair.
     static func overlaps(old: [SpeakerSpan], new: [SpeakerSpan]) -> [String: [String: Int]] {
-        let new = new.filter { $0.durationMs > 0 }.sorted { $0.startMs < $1.startMs }
-        guard !new.isEmpty else { return [:] }
-        // Spans from different speakers may overlap each other, so a plain
-        // pointer walk would skip some. The running maximum of the end times
-        // never decreases, which is what makes it searchable.
-        var runningEnd: [Int] = []
-        runningEnd.reserveCapacity(new.count)
-        var highest = Int.min
-        for span in new {
-            highest = max(highest, span.endMs)
-            runningEnd.append(highest)
-        }
-
+        let index = OverlapIndex(new)
         var out: [String: [String: Int]] = [:]
         for oldSpan in old where oldSpan.durationMs > 0 {
-            var low = 0, high = new.count
-            while low < high {
-                let mid = (low + high) / 2
-                if runningEnd[mid] > oldSpan.startMs { high = mid } else { low = mid + 1 }
-            }
-            var index = low
-            while index < new.count, new[index].startMs < oldSpan.endMs {
-                let shared = new[index].overlapMs(startMs: oldSpan.startMs, endMs: oldSpan.endMs)
-                if shared > 0 { out[oldSpan.speakerId, default: [:]][new[index].speakerId, default: 0] += shared }
-                index += 1
+            for span in index.candidates(startMs: oldSpan.startMs, endMs: oldSpan.endMs) {
+                let shared = span.overlapMs(startMs: oldSpan.startMs, endMs: oldSpan.endMs)
+                if shared > 0 { out[oldSpan.speakerId, default: [:]][span.speakerId, default: 0] += shared }
             }
         }
         return out

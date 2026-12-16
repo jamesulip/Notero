@@ -234,13 +234,13 @@ def test_edit_distance_is_exact_when_the_strings_are_far_apart_and_long():
     assert fe.edit_distance(["a", "b"], ["a", "c"]) == 1       # works on word lists too
 
 
-def test_the_band_must_widen_when_the_best_alignment_is_far_off_the_diagonal():
+def test_the_best_alignment_can_be_far_off_the_diagonal():
     rng = random.Random(4)
     core = "".join(rng.choice("abcdefgh") for _ in range(200))
     a = "x" * 60 + core
     b = core + "x" * 60            # equal length, but the best alignment is 60 off the diagonal
     assert full_distance(a, b) == 120
-    assert fe._banded(a, b, 32) != 120                          # precondition: the first band is NOT enough
+    assert sum(x != y for x, y in zip(a, b)) > 120
     assert fe.edit_distance(a, b) == 120
 
 

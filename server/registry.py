@@ -74,14 +74,22 @@ class SessionRegistry:
         try:
             while True:
                 await asyncio.sleep(5)
-                for session_id in self.expired():
-                    log.info("reaping abandoned session %s", session_id)
-                    entry = self._entries.pop(session_id, None)
-                    on_reap = getattr(entry.pipeline, "on_reap", None) if entry else None
-                    if on_reap is not None:
-                        try:
-                            await on_reap()
-                        except Exception:
-                            log.exception("reaping %s failed", session_id)
+                await self._reap_expired()
         except asyncio.CancelledError:
             pass
+
+    async def _reap_expired(self) -> None:
+        for session_id in self.expired():
+            # An earlier flush may have yielded to a reconnect. Reserve
+            # ownership during our own flush until the WAV and DB are closed.
+            entry = self.get(session_id)
+            if (entry is None or entry.detached_at is None
+                    or time.monotonic() - entry.detached_at <= self.grace_seconds):
+                continue
+            entry.detached_at = None
+            try:
+                await entry.pipeline.on_reap()
+            except Exception:
+                log.exception("reaping %s failed", session_id)
+            finally:
+                self.drop(session_id)
