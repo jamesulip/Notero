@@ -119,8 +119,7 @@ public actor WhisperEngine: SpeechRecognizing {
         let started = Date()
         do {
             let loaded = try await makePipeline(model, modelsDirectory, progress)
-            pipeline = loaded
-            currentModel = model
+            install(loaded, model: model)
             loadMs = Int(Date().timeIntervalSince(started) * 1000)
             progress?("Ready", 1)
             finishLoad(.loaded)
@@ -134,8 +133,7 @@ public actor WhisperEngine: SpeechRecognizing {
             if let replacedName, releases == releasesAtStart,
                let back = try? await makePipeline(replacedName, modelsDirectory, nil),
                releases == releasesAtStart, pipeline == nil {
-                pipeline = back
-                currentModel = replacedName
+                install(back, model: replacedName)
             }
             // A cancelled owner may report its cancellation as another error
             // (a URLSession task, a Core ML wrapper), so the task is asked too.
@@ -143,6 +141,12 @@ public actor WhisperEngine: SpeechRecognizing {
             finishLoad(cancelled ? .ownerCancelled : .failed(error))
             throw error
         }
+    }
+
+    private func install(_ kit: WhisperKit, model: String) {
+        kit.audioEncoder = WindowEncoder(kit.audioEncoder)
+        pipeline = kit
+        currentModel = model
     }
 
     /// Parks the caller behind the load in progress. A caller that is cancelled
@@ -286,9 +290,35 @@ public actor WhisperEngine: SpeechRecognizing {
         }
     }
 
+    /// WhisperKit 1.1 returns the winning language token's log probability.
+    /// A weak English guess on mixed speech can turn Tagalog into a translation.
+    /// Keep the usual Taglish decoder unless English wins with high confidence.
+    static func bilingualLanguage(winner: String, logProbability: Float?) -> String {
+        guard winner == "en", let p = logProbability, p.isFinite,
+              p <= 0, p >= log(Float(0.9)) else { return "tl" }
+        return "en"
+    }
+
+    /// English can win the language check even while Whisper is translating
+    /// mixed speech. Require evidence from the words as well as the language
+    /// token. Prefer the Taglish pass when it recovers more confident words.
+    static func acceptsEnglish(_ output: ASROutput) -> Bool {
+        guard output.quality?.passedGates != false,
+              let confidence = output.tokens.meanConfidence else { return false }
+        return confidence >= 0.75
+    }
+
     public func transcribe(_ request: ASRRequest) async throws -> ASROutput {
+        if WindowEncoder.window == nil, let window = WindowEncoder.makeWindow(for: request.language) {
+            return try await WindowEncoder.$window.withValue(window) {
+                try await recognize(request)
+            }
+        }
+        return try await recognize(request)
+    }
+
+    private func recognize(_ request: ASRRequest) async throws -> ASROutput {
         guard let pipeline else { throw EngineError.modelNotLoaded }
-        let audioMs = request.samples.count * 1000 / Audio.sampleRate
         guard !request.samples.isEmpty else {
             return ASROutput(tokens: [], audioMs: 0, inferMs: 0,
                              detectedLanguage: request.language)
@@ -306,7 +336,19 @@ public actor WhisperEngine: SpeechRecognizing {
         options.temperatureIncrementOnFallback = 0.2
         options.temperatureFallbackCount = sampling.fallbackCount
 
-        if request.language == "auto" {
+        let started = Date()
+        if request.language == LanguageCatalogue.tagalogEnglish {
+            guard pipeline.textDecoder.isModelMultilingual else {
+                throw EngineError.backendUnavailable("Choose a multilingual model for Tagalog + English.")
+            }
+            try Task.checkCancellation()
+            // The audio-array overload is spelled detectLangauge in WhisperKit 1.1.
+            let guess = try? await pipeline.detectLangauge(audioArray: request.samples)
+            try Task.checkCancellation()
+            options.detectLanguage = false
+            options.language = Self.bilingualLanguage(winner: guess?.language ?? "",
+                                                       logProbability: guess?.langProbs["en"])
+        } else if request.language == "auto" {
             // Auto-detect resolves Taglish elsewhere and starts translating; on
             // a Taglish fixture it reported Indonesian, because it hears the
             // voice rather than reading the script.
@@ -322,10 +364,24 @@ public actor WhisperEngine: SpeechRecognizing {
             options.usePrefillPrompt = true
         }
 
-        let started = Date()
-        let results = try await pipeline.transcribe(audioArray: request.samples,
-                                                    decodeOptions: options)
-        let inferMs = Int(Date().timeIntervalSince(started) * 1000)
+        var output = try await decode(request.samples, using: pipeline, options: options)
+        if request.language == LanguageCatalogue.tagalogEnglish, options.language == "en",
+           !Self.acceptsEnglish(output) {
+            try Task.checkCancellation()
+            options.language = "tl"
+            let taglish = try await decode(request.samples, using: pipeline, options: options)
+            if !taglish.tokens.isEmpty,
+               output.tokens.isEmpty || (taglish.tokens.meanConfidence ?? 0) > (output.tokens.meanConfidence ?? 0) {
+                output = taglish
+            }
+        }
+        output.inferMs = Int(Date().timeIntervalSince(started) * 1000)
+        return output
+    }
+
+    private func decode(_ samples: [Float], using pipeline: WhisperKit,
+                        options: DecodingOptions) async throws -> ASROutput {
+        let results = try await pipeline.transcribe(audioArray: samples, decodeOptions: options)
 
         var tokens: [Token] = []
         var logProbs: [Double] = []
@@ -379,8 +435,8 @@ public actor WhisperEngine: SpeechRecognizing {
                 isLowConfidence: options.logProbThreshold.map { worstLogProb < Double($0) } ?? false
             )
         }
-        return ASROutput(tokens: tokens, audioMs: audioMs, inferMs: inferMs,
-                         detectedLanguage: results.first?.language ?? request.language,
+        return ASROutput(tokens: tokens, audioMs: samples.count * 1000 / Audio.sampleRate, inferMs: 0,
+                         detectedLanguage: results.first?.language ?? options.language ?? "auto",
                          confidence: confidence, quality: quality)
     }
 }

@@ -43,6 +43,27 @@ final class SpeakerClusteringTests: XCTestCase {
         ])
     }
 
+    func testDiarizationKeepsShortTailsAcrossTenMinuteBoundaries() {
+        // The engine skips windows no longer than one second. A split must
+        // never leave the last reply in a window that will be skipped.
+        for count in 1...3 {
+            for tail in [0, 1, 599, 600, 999, 1_000, 1_001, 10_000] {
+                let end = count * 600_000 + tail
+                let windows = SpeakerEngine.processingWindows(durationMs: end, speechRegions: nil)
+                XCTAssertEqual(windows.first?.startMs, 0)
+                XCTAssertEqual(windows.last?.endMs, end)
+                for window in windows {
+                    XCTAssertGreaterThan(window.durationMs, 1_000)
+                    XCTAssertLessThanOrEqual(window.durationMs, 600_000)
+                    XCTAssertEqual(window.startMs % 10_000, 0)
+                }
+                for (left, right) in zip(windows, windows.dropFirst()) {
+                    XCTAssertEqual(left.endMs, right.startMs)
+                }
+            }
+        }
+    }
+
     /// Unit vector along one axis of an 8-dimensional space. Two different axes
     /// are at cosine distance 1.0 -- unmistakably different voices.
     private func axis(_ index: Int) -> [Float] {
@@ -74,6 +95,30 @@ final class SpeakerClusteringTests: XCTestCase {
         let b = clusterer.assign(axis(1), durationMs: 5_000)
         XCTAssertNotEqual(a, b)
         XCTAssertEqual(clusterer.clusters.count, 2)
+    }
+
+    func testEarlyTurnCanMatchAVoiceDiscoveredLater() {
+        var clusterer = TurnClusterer()
+        let first = clusterer.assign(direction(0), durationMs: 30_000)
+        let early = direction(66)
+        XCTAssertEqual(clusterer.assign(early, durationMs: 4_000), first)
+        let second = clusterer.assign(direction(82), durationMs: 3_000)
+        XCTAssertNotEqual(first, second)
+        let profiles = clusterer.clusters
+        XCTAssertEqual(clusterer.speaker(for: early), second)
+        XCTAssertEqual(clusterer.speaker(for: direction(0)), first)
+        XCTAssertEqual(clusterer.clusters, profiles)
+    }
+
+    func testFinalMatchUsesSurvivingSpeakersAndBreaksTiesByCreationOrder() {
+        var clusterer = TurnClusterer()
+        XCTAssertNil(clusterer.speaker(for: axis(0)))
+        let first = clusterer.assign(axis(0), durationMs: 6_000)
+        let second = clusterer.assign(axis(1), durationMs: 4_000)
+        XCTAssertEqual(clusterer.speaker(for: axis(2)), first)
+        XCTAssertEqual(clusterer.speaker(for: axis(1)), second)
+        _ = clusterer.consolidate(toward: 1, withinDistance: 1.1)
+        XCTAssertEqual(clusterer.speaker(for: axis(1)), first)
     }
 
     func testANearbyTurnJoinsTheExistingCluster() {
@@ -154,6 +199,97 @@ final class SpeakerClusteringTests: XCTestCase {
         SpeakerSpan(speakerId: id, startMs: start, endMs: end)
     }
 
+    // MARK: - Overlapping turns
+
+    private func recover(_ turns: [SpeakerSpan], voices: [Int], missing: Int? = nil,
+                         clusterCount: Int = 2) throws -> [SpeakerSpan] {
+        var clusterer = TurnClusterer()
+        for i in 0..<clusterCount {
+            _ = clusterer.assign(axis(i), durationMs: 5_000)
+        }
+        var vectors: [UUID: [Float]] = [:]
+        var placed = turns
+        for i in turns.indices {
+            if i != missing { vectors[turns[i].id] = axis(voices[i]) }
+            placed[i].speakerId = "T" + String(voices[i] + 1)
+        }
+        try SpeakerEngine.restoreOverlap(in: &placed, original: turns,
+                                         embeddings: vectors, clusterer: clusterer)
+        return placed
+    }
+
+    func testOverlapRecoveryOnlyChangesTheIntersection() throws {
+        for start in [0, 1, 500, 1_750, 1_751, 2_000, 2_001] {
+            for length in [600, 1_500, 3_000] {
+                let turns = [span("A", 0, 2_000), span("B", start, start + length),
+                             span("B", 6_000, 10_000)]
+                let result = try recover(turns, voices: [0, 0, 1])
+                XCTAssertEqual(result.map(\.id), turns.map(\.id))
+                let end = min(2_000, start + length)
+                let split = end - start >= 250
+                XCTAssertEqual(result[0].endMs, split ? max(2_000, start + length) : 2_000)
+                XCTAssertEqual(result[1].startMs, start)
+                XCTAssertEqual(result[1].endMs, split ? end : start + length)
+                XCTAssertEqual(result[1].speakerId, split ? "T2" : "T1")
+                XCTAssertEqual(result.map(\.durationMs).reduce(0, +), turns.map(\.durationMs).reduce(0, +))
+            }
+        }
+    }
+
+    func testOverlapRecoveryRequiresTwoKnownVoicesAndTwoEmbeddings() throws {
+        let turns = [span("A", 0, 4_000), span("B", 1_000, 2_000), span("B", 5_000, 8_000)]
+        let silent = try recover(turns, voices: [0, 0, 0])
+        XCTAssertEqual(silent.map(\.speakerId), ["T1", "T1", "T1"])
+        for index in [0, 1] {
+            let missing = try recover(turns, voices: [0, 0, 1], missing: index)
+            XCTAssertEqual(missing.map(\.speakerId), ["T1", "T1", "T2"])
+        }
+        var duplicate = turns
+        duplicate[1].speakerId = "A"
+        XCTAssertEqual(try recover(duplicate, voices: [0, 0, 1]).map(\.speakerId), ["T1", "T1", "T2"])
+        XCTAssertEqual(try recover(turns, voices: [0, 1, 1]).map(\.speakerId), ["T1", "T2", "T2"])
+    }
+
+    func testOverlapRecoveryKeepsOriginalBoundariesForChainedConflicts() throws {
+        let turns = [span("A", 0, 2_000), span("B", 1_000, 4_000),
+                     span("A", 3_000, 5_000), span("C", 6_000, 9_000)]
+        // T2 exists in the clusterer but has no turn. Only T3 is supported.
+        let result = try recover(turns, voices: [0, 0, 0, 2], clusterCount: 3)
+        XCTAssertEqual(result.map(\.speakerId), ["T1", "T3", "T3", "T3"])
+        XCTAssertEqual(result.map(\.endMs), [5_000, 2_000, 4_000, 9_000])
+    }
+
+    func testThreeSimultaneousTurnsAreLeftAlone() throws {
+        let turns = [span("A", 0, 3_000), span("B", 500, 2_000),
+                     span("C", 1_000, 1_500), span("B", 4_000, 6_000)]
+        let result = try recover(turns, voices: [0, 0, 0, 1])
+        XCTAssertEqual(result.map(\.speakerId), ["T1", "T1", "T1", "T2"])
+        XCTAssertEqual(result.map(\.endMs), turns.map(\.endMs))
+    }
+
+    func testFailedEmbeddingFollowsConsensusWithoutChangingTimingOrIdentity() {
+        let spans = [span("1", 0, 650), span("2", 670, 3_000), span("1", 3_000, 6_000)]
+        let labels = [spans[1].id: "T1", spans[2].id: "T2"]
+        let result = SpeakerEngine.relabel(spans, labels: labels)
+        XCTAssertEqual(result.map(\.speakerId), ["T2", "T1", "T2"])
+        for (original, updated) in zip(spans, result) {
+            var restored = updated
+            restored.speakerId = original.speakerId
+            XCTAssertEqual(restored, original)
+        }
+    }
+
+    func testUnplacedVoiceIsNotGuessedFromAnAdjacentOrSplitSpeaker() {
+        let spans = [span("1", 0, 3_000), span("1", 3_100, 3_800),
+                     span("1", 4_000, 8_000), span("2", 8_100, 8_800)]
+        let labels = [spans[0].id: "T1", spans[2].id: "T2"]
+        let split = SpeakerEngine.relabel(spans, labels: labels)
+        XCTAssertEqual(split.map(\.speakerId), ["T1", "1", "T2", "2"])
+        let consolidated = SpeakerEngine.relabel(spans, labels: [spans[0].id: "T1", spans[2].id: "T1"])
+        XCTAssertEqual(consolidated.map(\.speakerId), ["T1", "T1", "T1", "2"])
+        XCTAssertEqual(SpeakerEngine.relabel(spans, labels: [:]), spans)
+    }
+
     func testSameSpeakerSpansWithinTheGapAreJoinedAndOthersAreNot() {
         let spans = [span("A", 0, 1_000), span("A", 1_200, 2_000), span("A", 2_500, 3_000),
                      span("B", 3_100, 4_000), span("A", 4_200, 5_000)]
@@ -180,7 +316,7 @@ final class SpeakerClusteringTests: XCTestCase {
         let tuning = SpeakerEngine.Tuning.shipping
         XCTAssertEqual(tuning.mergeGapMs, 250)
         XCTAssertEqual(tuning.minSpanMs, 120)
-        XCTAssertEqual(tuning.firstPassMinSpeechSeconds, 1.0)
+        XCTAssertEqual(tuning.firstPassMinSpeechSeconds, 0.6)
         XCTAssertEqual(tuning.fastFirstPassMinSpeechSeconds, 1.0)
         XCTAssertEqual(tuning.sameSpeakerDistance, 0.7)
         XCTAssertEqual(tuning.consolidationDistance, 0.85)
@@ -190,9 +326,9 @@ final class SpeakerClusteringTests: XCTestCase {
 
     func testEachModeReadsItsOwnFirstPassMinimum() {
         var tuning = SpeakerEngine.Tuning.shipping
-        tuning.firstPassMinSpeechSeconds = 0.6
+        tuning.firstPassMinSpeechSeconds = 0.8
         tuning.fastFirstPassMinSpeechSeconds = 0.9
-        XCTAssertEqual(tuning.firstPassMinSpeechSeconds(for: .accurate), 0.6)
+        XCTAssertEqual(tuning.firstPassMinSpeechSeconds(for: .accurate), 0.8)
         XCTAssertEqual(tuning.firstPassMinSpeechSeconds(for: .fast), 0.9,
                        "fast has no second pass and must not inherit accurate's minimum")
     }

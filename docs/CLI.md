@@ -79,7 +79,7 @@ Replay a file through the live path at wall-clock speed:
 | `--models DIR` | Read the model weights from this directory. The default is `~/Library/Application Support/Transcriber/Models`. |
 | `--model ID` | Use this WhisperKit model. It overrides `--tier`. [MODELS.md](MODELS.md) lists the ids. |
 | `--tier fast\|balanced\|best` | Use the default model for this tier. The default is `balanced`. The flag also accepts `accurate`, which is the name that the `best` tier had before. |
-| `--language CODE` | Force this language. The default is `tl`. `auto` selects automatic detection. |
+| `--language CODE` | Default `tl` for Tagalog / Taglish. Use `tl-en` for Tagalog + English, `en` for English or `auto` for unrestricted detection. Other language codes force that language. |
 | `--prompt TEXT` | Names and terms for the decoder, as the Names and terms field of the app. |
 | `--style-hint` | Put the Taglish style primer of `TranscriptionPrompt` in front of the prompt. **The app does not do this.** Finding 12 in [FINDINGS.md](FINDINGS.md) gives the measurement: the primer made the live path worse. The flag exists to repeat that measurement. |
 | `--fast-diarize` | Do one speaker pass only. |

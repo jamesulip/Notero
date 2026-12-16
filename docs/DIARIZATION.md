@@ -1,5 +1,12 @@
 # Speaker diarization: evaluation and the Nemotron 3 experiment (2026-11-02)
 
+**December 16 update.** The [overlap benchmark](../eval/OVERLAP.md) covers
+the latest Accurate mode changes. See the [multi-speaker Taglish comparison](../eval/TAGLISH-SPEAKERS.md)
+for the current voice matching rule and its limitations.
+The [real Taglish and English benchmark](../eval/DIARIZATION-REAL.md)
+covers the subsequent change to a 0.6 s minimum in Accurate mode. The November
+results below describe the earlier 1.0 s setting.
+
 **Decision: keep the shipping backend (pyannote segmentation with WeSpeaker embeddings) as the
 default.** The experimental Nemotron 3 backend did not pass the gate that was written before the
 first run. It failed two checks:
