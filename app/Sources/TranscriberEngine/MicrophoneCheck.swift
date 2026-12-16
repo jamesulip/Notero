@@ -163,18 +163,28 @@ public final class MicrophoneCheck: @unchecked Sendable {
 /// A Bluetooth device that is both the microphone and the speaker switches
 /// profiles here, which is part of what the check shows.
 public final class TakePlayer: @unchecked Sendable {
-    private let engine = AVAudioEngine()
-    private let node = AVAudioPlayerNode()
-    private let format = AVAudioFormat(commonFormat: .pcmFormatInt16,
-                                       sampleRate: Double(Audio.sampleRate),
-                                       channels: 1, interleaved: true)!
+    // Owned by io. Opening a window or stopping an idle player must work
+    // even on a Mac with no audio output.
+    private var output: (engine: AVAudioEngine, node: AVAudioPlayerNode)?
     private let lock = NSLock()
     private var generation = 0
     private let io = DispatchQueue(label: "transcriber.take-player.io", qos: .userInitiated)
 
-    public init() {
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: format)
+    public init() {}
+
+    // The take stores Int16 samples. Use the mixer's standard Float32 format
+    // for both the player connection and its scheduled buffer.
+    static func playbackBuffer(_ pcm: Data) -> AVAudioPCMBuffer? {
+        guard let frames = AVAudioFrameCount(exactly: pcm.count / Audio.bytesPerSample),
+              frames > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: Double(Audio.sampleRate), channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let channel = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = frames
+        PCM.floats(from: pcm).withUnsafeBufferPointer { samples in
+            if let base = samples.baseAddress { channel.update(from: base, count: samples.count) }
+        }
+        return buffer
     }
 
     /// Starts `take` on a background queue and returns at once. `onFinish` is
@@ -183,23 +193,33 @@ public final class TakePlayer: @unchecked Sendable {
     /// opened. Both arrive on a background queue.
     public func play(_ take: MicrophoneTake, onFailure: @escaping @Sendable (String) -> Void,
                      onFinish: @escaping @Sendable () -> Void) {
-        let frames = AVAudioFrameCount(take.pcm.count / Audio.bytesPerSample)
-        guard frames > 0,
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
-              let channel = buffer.int16ChannelData?[0]
-        else { return }
-        buffer.frameLength = frames
-        take.pcm.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            channel.update(from: base.assumingMemoryBound(to: Int16.self), count: Int(frames))
-        }
         let mine = lock.withLock { () -> Int in
             generation += 1
             return generation
         }
         io.async { [self] in
             guard lock.withLock({ generation == mine }) else { return }
-            node.stop()
+            output?.node.stop()
+            guard let buffer = Self.playbackBuffer(take.pcm) else {
+                output?.engine.stop()
+                onFailure("There is no playable audio in this take.")
+                return
+            }
+            let engine = output?.engine ?? AVAudioEngine()
+            let device = engine.outputNode.outputFormat(forBus: 0)
+            guard device.channelCount > 0, device.sampleRate > 0 else {
+                engine.stop()
+                output = nil
+                onFailure("Connect an audio output and try again.")
+                return
+            }
+            let node = output?.node ?? AVAudioPlayerNode()
+            if output == nil {
+                engine.attach(node)
+                engine.connect(node, to: engine.mainMixerNode, format: buffer.format)
+                output = (engine, node)
+            }
+            guard lock.withLock({ generation == mine }) else { return }
             if !engine.isRunning {
                 do {
                     try engine.start()
@@ -213,7 +233,10 @@ public final class TakePlayer: @unchecked Sendable {
                 // Let the output go: a speaker held open keeps a Bluetooth
                 // device in its playback profile, and the next take's
                 // microphone then waits on the switch.
-                self.io.async { self.engine.stop() }
+                self.io.async {
+                    guard self.lock.withLock({ self.generation == mine }) else { return }
+                    self.output?.engine.stop()
+                }
                 onFinish()
             }
             node.play()
@@ -223,8 +246,8 @@ public final class TakePlayer: @unchecked Sendable {
     public func stop() {
         lock.withLock { generation += 1 }
         io.async { [self] in
-            node.stop()
-            engine.stop()
+            output?.node.stop()
+            output?.engine.stop()
         }
     }
 }

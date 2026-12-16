@@ -62,9 +62,20 @@ jobs:
       - name: Check CLI input failures
         run: python3 scripts/check-cli.py
 
+      # The Swift 6.2 runner combines XCTest targets into one process. Keep
+      # AppKit window lifetimes separate from the audio and store tests.
+      - name: Test the AppKit window
+        shell: bash
+        run: |
+          set -eo pipefail
+          swift test --filter WindowLayoutTests 2>&1 | tee window-test.log
+          grep -qE "Test Case .*WindowLayoutTests.* passed" window-test.log
+
       - name: Test
         shell: bash
-        run: swift test 2>&1 | tee test.log
+        run: |
+          set -eo pipefail
+          swift test --skip-build --skip WindowLayoutTests 2>&1 | tee test.log
 
       - name: Check result
         run: |

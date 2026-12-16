@@ -32,20 +32,24 @@ final class ArchiveCrashTests: XCTestCase {
     }
 
     /// The state a kill leaves, as seconds of readable audio, or nil when the
-    /// file cannot be opened at all. Polled, because the encoder hands the
-    /// bytes to the file system a moment after the writer has accepted them.
-    private func secondsAfterAKill(of url: URL, within timeout: TimeInterval = 4) -> Double? {
+    /// file cannot be opened at all. The test feeds 30 seconds in a burst.
+    /// After settle() the encoder can still be writing later fragments even
+    /// though a copy of the first few fragments is already readable.
+    private func secondsAfterAKill(of url: URL, minimum: Double, within timeout: TimeInterval = 4) -> Double? {
         let snapshot = scratch.appendingPathComponent("killed-\(UUID().uuidString).m4a")
         let deadline = Date().addingTimeInterval(timeout)
+        var lastReadable: Double?
         repeat {
             try? FileManager.default.removeItem(at: snapshot)
             try? FileManager.default.copyItem(at: url, to: snapshot)
             if let file = try? AVAudioFile(forReading: snapshot), file.length > 0 {
-                return Double(file.length) / file.fileFormat.sampleRate
+                let seconds = Double(file.length) / file.fileFormat.sampleRate
+                if seconds >= minimum { return seconds }
+                lastReadable = seconds
             }
             Thread.sleep(forTimeInterval: 0.1)
         } while Date() < deadline
-        return nil
+        return lastReadable
     }
 
     private func tone(seconds: Double, rate: Double = 48_000) -> AVAudioPCMBuffer {
@@ -67,12 +71,13 @@ final class ArchiveCrashTests: XCTestCase {
         for _ in 0..<30 { writer.write([.room: tone(seconds: 1)]) }
         writer.settle()
 
+        let minimum = 30.0 - 12.0
         let seconds = try XCTUnwrap(
-            secondsAfterAKill(of: url),
+            secondsAfterAKill(of: url, minimum: minimum),
             "a recording that is killed with no close must still open; this one lost all 30 s")
         // Bounded loss: the tail of the recording that had not been flushed yet,
         // never the whole of it.
-        XCTAssertGreaterThanOrEqual(seconds, 30 - 12)
+        XCTAssertGreaterThanOrEqual(seconds, minimum)
         XCTAssertLessThanOrEqual(seconds, 30.2)
         writer.finish()
     }
