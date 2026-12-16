@@ -99,33 +99,34 @@ final class SearchReaderTests: XCTestCase {
         let context = container.mainContext
         for index in 0..<3 { try seed(title: "Long \(index)", rows: 6_000, in: context) }
 
-        // The ticker owns its measurement and hands it back when cancelled,
-        // so no variable is shared across the concurrency boundary.
-        let ticker = Task { @MainActor () -> (gapMs: Double, ticks: Int) in
-            var longestGapMs = 0.0
+        // A single search can finish in under 100 ms. macOS can coalesce
+        // 10 ms timers into 50 ms intervals, so keep the reader busy for
+        // a full sampling window without adding idle time between searches.
+        let started = ContinuousClock.now
+        let ticker = Task { @MainActor in
+            var last = started
+            var longestGap = Duration.zero
             var ticks = 0
-            var last = ContinuousClock.now
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(10))
+                do { try await Task.sleep(for: .milliseconds(10), tolerance: .zero) }
+                catch { break }
                 let now = ContinuousClock.now
-                let gap = now - last
-                longestGapMs = max(longestGapMs,
-                                   Double(gap.components.seconds) * 1000
-                                   + Double(gap.components.attoseconds) / 1e15)
+                longestGap = max(longestGap, now - last)
                 last = now
                 ticks += 1
             }
-            return (longestGapMs, ticks)
+            // Include a stall at the end, but never count cancellation as a tick.
+            return (max(longestGap, ContinuousClock.now - last), ticks)
         }
-        let started = ContinuousClock.now
-        let hits = try await SearchReader.search("budget", in: container)
-        let took = ContinuousClock.now - started
+        defer { ticker.cancel() }
+        repeat {
+            let hits = try await SearchReader.search("budget", in: container)
+            XCTAssertEqual(hits.count, 80, "the limit still applies")
+        } while ContinuousClock.now - started < .milliseconds(300)
         ticker.cancel()
-        let (longestGapMs, ticks) = await ticker.value
+        let (longestGap, ticks) = await ticker.value
 
         XCTAssertGreaterThan(ticks, 3, "the ticker has to have run, or a gap of 0 means nothing")
-        XCTAssertEqual(hits.count, 80, "the limit still applies")
-        print("search of 6000-row meetings: \(took), longest main-actor gap \(Int(longestGapMs)) ms")
-        XCTAssertLessThan(longestGapMs, 250, "the window must not stall for a search")
+        XCTAssertLessThan(longestGap, .milliseconds(250), "the window must not stall for a search")
     }
 }
