@@ -6,7 +6,7 @@ import XCTest
 
 @MainActor
 final class WindowLayoutTests: XCTestCase {
-    func testWorkspaceStaysWithinWindowWhenOfferedExcessHeight() async throws {
+    func testWorkspaceStaysWithinWindowWhenOfferedExcessHeight() throws {
         _ = NSApplication.shared
         try XCTSkipIf(NSScreen.screens.isEmpty, "A window server is required")
         let suite = "Notero.LayoutTests.\(UUID())"
@@ -44,7 +44,9 @@ final class WindowLayoutTests: XCTestCase {
                 if state.contentWidth == window.contentLayoutRect.width,
                    let split = firstSplit(in: host.view),
                    fits(split, in: window) { break }
-                try await Task.sleep(for: .milliseconds(20))
+                // Let AppKit deliver layout and size changes without suspending
+                // the XCTest task while it owns the hosting controller.
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
             }
             XCTAssertEqual(state.contentWidth, window.contentLayoutRect.width)
             let split = try XCTUnwrap(firstSplit(in: host.view))
