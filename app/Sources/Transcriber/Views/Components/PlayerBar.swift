@@ -8,8 +8,6 @@ struct PlayerBar: View {
     let recording: StoredRecording
 
     var body: some View {
-        @Bindable var state = state
-
         VStack(spacing: 8) {
             WaveformView(
                 samples: recording.waveform ?? [],
@@ -73,23 +71,30 @@ struct PlayerBar: View {
                 Button {
                     state.player.skip(seconds: -10)
                 } label: {
-                    Image(systemName: "gobackward.10")
+                    Label("Back 10 seconds", systemImage: "gobackward.10")
+                        .labelStyle(.iconOnly)
                 }
             }
             Button {
                 ensureLoaded()
                 state.player.toggle()
             } label: {
-                Image(systemName: state.player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 18))
-                    .frame(width: 26)
+                Label(state.player.isPlaying ? "Pause" : "Play",
+                      systemImage: state.player.isPlaying ? "pause.fill" : "play.fill")
+                    .labelStyle(.iconOnly)
+                    .font(.headline)
+                    .frame(width: 18, height: 18)
             }
+            .actionButton(prominent: true)
+            .buttonBorderShape(.circle)
+            .help(state.player.isPlaying ? "Pause (Return)" : "Play (Return)")
             .keyboardShortcut(.return, modifiers: [])
             if withSkips {
                 Button {
                     state.player.skip(seconds: 10)
                 } label: {
-                    Image(systemName: "goforward.10")
+                    Label("Forward 10 seconds", systemImage: "goforward.10")
+                        .labelStyle(.iconOnly)
                 }
             }
 

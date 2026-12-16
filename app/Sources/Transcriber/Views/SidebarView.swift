@@ -33,13 +33,7 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The filter is an Advanced control. Simple mode shows the whole
-            // library, newest first, and nothing to select before the list.
-            if state.settings.isAdvanced {
-                filterBar
-            } else {
-                simpleTopBar
-            }
+            libraryHeader
             list
             footer
         }
@@ -75,8 +69,9 @@ struct SidebarView: View {
     }
 
     private var list: some View {
-        List(selection: $selection) {
-            ForEach(RecordingStore.group(filtered), id: \.bucket.id) { section in
+        let visible = filtered
+        return List(selection: $selection) {
+            ForEach(RecordingStore.group(visible), id: \.bucket.id) { section in
                 Section(section.bucket.label) {
                     ForEach(section.items) { recording in
                         HistoryRow(recording: recording, renaming: $renaming)
@@ -86,7 +81,7 @@ struct SidebarView: View {
                 }
             }
 
-            if filtered.isEmpty {
+            if visible.isEmpty {
                 ContentUnavailableView {
                     Label(filter == .all ? "No recordings yet" : "No recordings match",
                           systemImage: filter == .active ? "hourglass" : "waveform")
@@ -124,68 +119,50 @@ struct SidebarView: View {
         }
     }
 
-    /// A sibling of the list rather than a row in it, and its material reaches
-    /// up through the titlebar.
-    ///
-    /// As a row the picker scrolled away, so the filter you were in stopped
-    /// being visible once you scrolled. Worse, the sidebar's titlebar strip has
-    /// no material of its own -- the window controls sit straight on the list
-    /// background -- so scrolled rows rode up under the traffic lights and the
-    /// close button landed on top of a recording's duration.
-    ///
-    /// Stacking the bar above the list, rather than insetting the list's safe
-    /// area with it, is what makes that hold: the list's frame stops where the
-    /// bar begins, whatever the split view does to the column afterwards, so
-    /// there is no arrangement in which a row can be laid out where the window
-    /// controls are. Reaching the background into the titlebar covers the strip
-    /// itself, which the list would otherwise be showing through.
-    private var filterBar: some View {
-        VStack(spacing: 0) {
-            // Segmented while the column is wide enough for four labels; a
-            // menu once it is not, rather than clipped segments. The width is
-            // stated rather than left to the control: a segmented picker takes
-            // whatever width it is given and clips the labels inside, so it
-            // would never report that it does not fit.
-            ViewThatFits(in: .horizontal) {
-                filterPicker.pickerStyle(.segmented).frame(width: 220)
-                filterPicker.pickerStyle(.menu)
-            }
-            .labelsHidden()
-            .help("Active: the recordings in progress or in the queue")
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            Divider()
-        }
-        .background {
-            Rectangle().fill(.bar).ignoresSafeArea(edges: .top)
-        }
-    }
-
-    /// The same strip in Simple mode, with a title instead of a filter. It
-    /// exists for the same reason: it is what keeps rows out from under the
-    /// window controls.
-    private var simpleTopBar: some View {
-        VStack(spacing: 0) {
-            HStack {
+    // Keep this above the list so rows cannot scroll beneath the window controls.
+    private var libraryHeader: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 7) {
                 Text("Recordings")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
+                    .font(.title3.weight(.semibold))
                 if !recordings.isEmpty {
-                    Text("\(recordings.count)")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                    Text(recordings.count, format: .number)
+                        .font(.caption.weight(.medium))
                         .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: Capsule())
+                        .accessibilityLabel("\(recordings.count) recordings in the library")
                 }
+                Spacer(minLength: 0)
+                Button {
+                    state.route = .search
+                    state.focusSearch = true
+                } label: {
+                    Label("Search recordings", systemImage: "magnifyingglass")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help("Search all recordings (⇧⌘F)")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            Divider()
+
+            if state.settings.isAdvanced {
+                // A segmented picker clips its labels instead of reporting overflow.
+                ViewThatFits(in: .horizontal) {
+                    filterPicker.pickerStyle(.segmented).frame(width: 236)
+                    filterPicker.pickerStyle(.menu)
+                }
+                .labelsHidden()
+                .help("Active shows recordings in progress or in the queue")
+                .frame(maxWidth: .infinity)
+            }
         }
-        .background {
-            Rectangle().fill(.bar).ignoresSafeArea(edges: .top)
-        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background { Rectangle().fill(.bar).ignoresSafeArea(edges: .top) }
     }
 
     private var filterPicker: some View {
@@ -198,23 +175,15 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 10) {
-                Button {
-                    state.route = .search
-                    state.focusSearch = true
-                } label: {
-                    Label("Search", systemImage: "magnifyingglass")
-                }
-                .help("Search all recordings (⇧⌘F)")
-                .labelStyle(.iconOnly)
-
                 // The one switch between the two modes that is always on
                 // screen. Settings and the View menu have the same switch.
                 Button {
                     withAnimation(.snappy) { state.settings.isAdvanced.toggle() }
                 } label: {
-                    Label(state.settings.isAdvanced ? "Advanced" : "Simple",
+                    Label(state.settings.isAdvanced ? "Advanced mode" : "Simple mode",
                           systemImage: "slider.horizontal.3")
-                        .font(.caption)
+                        .font(.callout)
+                        .lineLimit(1)
                 }
                 .help(state.settings.isAdvanced
                       ? "Advanced mode. Click to change to Simple mode, which has fewer controls."
@@ -291,21 +260,33 @@ struct HistoryRow: View {
     let recording: StoredRecording
     @Binding var renaming: UUID?
 
+    @Environment(\.backgroundProminence) private var prominence
     @State private var draft = ""
     @FocusState private var editing: Bool
 
     private var isRenaming: Bool { renaming == recording.id }
 
+    private var kindColor: Color {
+        if prominence == .increased { return .white }
+        switch recording.kind {
+        case .meeting: return .indigo
+        case .recording: return .blue
+        case .note: return .orange
+        }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: recording.kind.symbol)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-                .padding(.top, 2)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(kindColor)
+                .frame(width: 32, height: 32)
+                .background(kindColor.opacity(0.13),
+                            in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityLabel(recording.kind.label)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
                     if isRenaming {
                         TextField("Title", text: $draft)
                             .textFieldStyle(.plain)
@@ -322,31 +303,54 @@ struct HistoryRow: View {
                             }
                     } else {
                         Text(recording.title)
-                            .lineLimit(1)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .help(recording.title)
                     }
+                    Spacer(minLength: 0)
                     if recording.isFavorite {
                         Image(systemName: "star.fill")
-                            .font(.system(size: 9))
+                            .font(.caption)
                             .foregroundStyle(.yellow)
+                            .accessibilityLabel("Favorite")
                     }
                 }
                 HStack(spacing: 6) {
                     if recording.durationMs > 0 {
-                        Text(TimeFormat.duration(ms: recording.durationMs))
+                        let duration = Text(TimeFormat.duration(ms: recording.durationMs))
+                            .monospacedDigit()
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 5) {
+                                Text(recording.createdAt, style: .time)
+                                Text("·")
+                                duration
+                            }
+                            .fixedSize()
+                            duration
+                        }
+                    } else {
+                        Text(recording.createdAt, style: .time)
                     }
                     if let count = recording.speakers?.count, count > 1 {
-                        Text("· \(count) speakers")
+                        Label("\(count)", systemImage: "person.2")
+                            .labelStyle(.titleAndIcon)
+                            .accessibilityLabel("\(count) speakers")
+                            .fixedSize()
                     }
-                    if (recording.items?.isEmpty == false) {
+                    if recording.items?.isEmpty == false {
                         Image(systemName: "note.text")
+                            .accessibilityLabel("Meeting items")
                     }
                     if let warning = recording.warningMessage {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
+                            .accessibilityLabel(warning)
                             .help(warning)
                     }
                 }
                 .font(.caption)
+                .lineLimit(1)
                 .foregroundStyle(.secondary)
 
                 if let progress = state.progress[recording.id] {
@@ -366,9 +370,9 @@ struct HistoryRow: View {
                     StatusChip(status: .cancelled, fraction: 0)
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             if !isRenaming { renaming = recording.id }
         }

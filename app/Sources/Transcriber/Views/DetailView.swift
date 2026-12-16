@@ -49,69 +49,83 @@ struct HomeView: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
-        VStack(spacing: 24) {
-            VStack(spacing: 10) {
-                Image(systemName: "waveform.badge.plus")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(.secondary)
-                Text("Drop an audio or video file here")
-                    .font(.title2.weight(.semibold))
-                Text("The app transcribes the file on this Mac. No audio leaves it.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            HStack(spacing: 12) {
-                Button {
-                    state.isImporting = true
-                } label: {
-                    Label("Choose a File…", systemImage: "folder")
-                        .frame(minWidth: 130)
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 8) {
+                    Image(systemName: "waveform.badge.plus")
+                        .font(.system(size: 46, weight: .medium))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    Text("Drop an audio or video file here")
+                        .font(.title2.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                    Text("MP3, WAV, M4A, AIFF, MP4 or MOV")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
-                .buttonStyle(.borderedProminent)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { actions }.fixedSize()
+                    VStack(spacing: 10) { actions }
+                }
+                .labelStyle(.titleAndIcon)
                 .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
 
-                Button {
-                    state.newItem(state.settings.isAdvanced ? .recording : .meeting)
-                } label: {
-                    Label("Record", systemImage: "record.circle")
-                        .frame(minWidth: 130)
+                if state.settings.isAdvanced {
+                    HStack(spacing: 16) {
+                        Button("New Meeting") { state.newItem(.meeting) }
+                        Button("New Note") { state.newItem(.note) }
+                    }
+                    .buttonStyle(.link)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        step(1, "Drop a file or click Record.")
+                        step(2, "Follow the transcript as it appears.")
+                        step(3, "Edit the text and export it.")
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 }
-                .controlSize(.large)
+
+                Label("Audio stays on this Mac", systemImage: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-
-            if state.settings.isAdvanced {
-                HStack(spacing: 16) {
-                    Button("New Meeting") { state.newItem(.meeting) }
-                    Button("New Note") { state.newItem(.note) }
-                }
-                .buttonStyle(.link)
-                .font(.callout)
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    step(1, "Drop a file, or click Record.")
-                    step(2, "Wait. The transcript appears line by line.")
-                    step(3, "Read it, correct it, and export it.")
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 28)
+            .frame(maxWidth: 520)
+            .background {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [8, 6]))
+                    .foregroundStyle(.quaternary)
             }
+            .padding(16)
+            .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+    }
 
-            Text("MP3, WAV, M4A, AIFF, MP4 or MOV")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+    @ViewBuilder
+    private var actions: some View {
+        Button {
+            state.isImporting = true
+        } label: {
+            Label("Choose a File…", systemImage: "folder")
+                .frame(minWidth: 120)
         }
-        .padding(.horizontal, 40)
-        .padding(.vertical, 36)
-        .frame(maxWidth: 520)
-        .background {
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [9, 7]))
-                .foregroundStyle(.quaternary)
+        .actionButton(prominent: true)
+        .keyboardShortcut(.defaultAction)
+
+        Button {
+            state.newItem(state.settings.isAdvanced ? .recording : .meeting)
+        } label: {
+            Label("Record", systemImage: "record.circle")
+                .frame(minWidth: 120)
         }
-        .padding(30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .actionButton()
     }
 
     private func step(_ number: Int, _ text: String) -> some View {

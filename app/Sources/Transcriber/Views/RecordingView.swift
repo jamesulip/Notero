@@ -9,6 +9,7 @@ import TranscriberStore
 /// statistics.
 struct RecordingView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let recording: StoredRecording
 
     private var advanced: Bool { state.settings.isAdvanced }
@@ -45,9 +46,8 @@ struct RecordingView: View {
             if isPreparing { preparingHeader } else { recordingHeader }
 
             Divider()
+            transcriptHeader
             liveTranscript
-            Divider()
-            footer
         }
     }
 
@@ -97,32 +97,43 @@ struct RecordingView: View {
 
     private var isPaused: Bool { state.live.isPaused }
 
-    private var headerTitle: String {
-        if isPaused { return "Paused" }
-        return state.live.isMuted ? "Muted" : "Recording"
+    private var status: (title: String, symbol: String, color: Color) {
+        if isPaused { return ("Paused", "pause.circle.fill", .secondary) }
+        if state.live.isMuted { return ("Muted", "mic.slash.fill", .orange) }
+        return ("Recording", "record.circle.fill", .red)
     }
 
     private var recordingHeader: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(isPaused ? Color.secondary : Color.red)
-                    .frame(width: 10, height: 10)
-                    .opacity(state.live.isMuted && !isPaused ? 0.3 : 1)
-                    .symbolEffect(.pulse, isActive: !isPaused)
-                Text(headerTitle)
-                    .font(.headline)
-                    .contentTransition(.identity)
+        VStack(spacing: 16) {
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label {
+                        Text(status.title)
+                            .font(.callout.weight(.semibold))
+                    } icon: {
+                        Image(systemName: status.symbol)
+                            .foregroundStyle(status.color)
+                            .symbolEffect(.pulse, isActive: !reduceMotion && !isPaused && !state.live.isMuted)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(status.color.opacity(0.1), in: Capsule())
+
+                    Text(TimeFormat.short(ms: state.live.elapsedMs))
+                        .font(.system(size: 36, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.64)
+                        .contentTransition(.numericText())
+                }
+                .layoutPriority(1)
+
+                LevelMeter(samples: state.live.meter, level: state.live.level)
+                    .frame(minWidth: 52)
+                    .opacity(isPaused || state.live.isMuted ? 0.4 : 1)
+                    .accessibilityHidden(true)
             }
-
-            Text(TimeFormat.short(ms: state.live.elapsedMs))
-                .font(.system(size: 46, weight: .light, design: .rounded))
-                .monospacedDigit()
-                .contentTransition(.numericText())
-
-            LevelMeter(samples: state.live.meter, level: state.live.level)
-                .frame(height: 64)
-                .padding(.horizontal, 40)
+            .padding(.horizontal, 20)
 
             // The microphone changed under this recording. Said here, while
             // there is still time to plug it back in or stop.
@@ -155,17 +166,20 @@ struct RecordingView: View {
 
             // Words on the buttons while there is room, icons in a narrow window.
             ViewThatFits(in: .horizontal) {
-                transportButtons.fixedSize()
-                transportButtons.labelStyle(.iconOnly).fixedSize()
+                transportButtons.controlSize(.large).fixedSize()
+                transportButtons.labelStyle(.iconOnly).controlSize(.regular).fixedSize()
             }
+            .buttonBorderShape(.capsule)
+            .buttonStyle(.bordered)
         }
-        .padding(.vertical, 24)
+        .padding(.vertical, 18)
+        .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
         .background(.background.secondary)
     }
 
     private var transportButtons: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 10) {
             Button {
                 state.live.isMuted.toggle()
             } label: {
@@ -183,9 +197,7 @@ struct RecordingView: View {
             } label: {
                 Label(isPaused ? "Resume" : "Pause",
                       systemImage: isPaused ? "play.fill" : "pause.fill")
-                    .frame(minWidth: 60)
             }
-            .buttonStyle(.borderedProminent)
             .tint(isPaused ? .green : .accentColor)
             .keyboardShortcut("p", modifiers: [.command, .shift])
             .help(isPaused
@@ -196,7 +208,6 @@ struct RecordingView: View {
                 Task { await state.stopRecording() }
             } label: {
                 Label("Stop", systemImage: "stop.fill")
-                    .frame(minWidth: 44)
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
@@ -215,14 +226,16 @@ struct RecordingView: View {
     private var liveTranscript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(state.live.segments) { segment in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(TimeFormat.short(ms: segment.startMs))
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .frame(width: 52, alignment: .trailing)
+                                .font(.system(.callout, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 62, alignment: .leading)
                             Text(segment.displayText)
+                                .font(.system(size: 15))
+                                .lineSpacing(4)
                                 .textSelection(.enabled)
                         }
                         .id(segment.id)
@@ -230,11 +243,15 @@ struct RecordingView: View {
 
                     if !state.live.partial.isEmpty {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text("")
-                                .frame(width: 52)
+                            Image(systemName: "waveform")
+                                .foregroundStyle(.tint)
+                                .frame(width: 62, alignment: .leading)
+                                .accessibilityLabel("In progress")
                             // Provisional. It may be rewritten by the next pass;
                             // committed text above it never will be.
                             Text(state.live.partial)
+                                .font(.system(size: 15))
+                                .lineSpacing(4)
                                 .foregroundStyle(.secondary)
                                 .italic()
                         }
@@ -251,25 +268,28 @@ struct RecordingView: View {
                     if state.live.segments.isEmpty && state.live.partial.isEmpty && !isPaused {
                         VStack(spacing: 6) {
                             Text(isPreparing ? "The recording has not started."
-                                 : (state.live.decodeLive ? "The app listens. Text comes here." : "Recording"))
+                                 : (state.live.decodeLive ? "Speech will appear here." : "Live text is off"))
+                                .font(.headline)
                             if !isPreparing, !state.live.decodeLive {
-                                Text("The transcript comes after you stop. To see text during "
-                                     + "a recording, turn on “Show text while you record” in Settings.")
+                                Text("The transcript appears when you stop. To follow along, "
+                                     + "turn on “Show text while you record” in Settings.")
                                     .font(.caption)
                                     .multilineTextAlignment(.center)
                                     .frame(maxWidth: 380)
                             }
                         }
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .padding(.top, 24)
                         .frame(maxWidth: .infinity)
                     }
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             .onChange(of: state.live.segments.count) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                     proxy.scrollTo(state.live.segments.last?.id ?? "partial" as AnyHashable,
                                    anchor: .bottom)
                 }
@@ -279,25 +299,27 @@ struct RecordingView: View {
 
     @State private var showStats = false
 
-    private var footer: some View {
+    private var transcriptHeader: some View {
         HStack(spacing: 14) {
             ViewThatFits(in: .horizontal) {
-                footerLeading.fixedSize()
-                footerLeading.labelStyle(.iconOnly).fixedSize()
+                transcriptLabel.fixedSize()
+                transcriptLabel.labelStyle(.iconOnly).fixedSize()
             }
             Spacer()
-            Text(languageLabel)
+            Label(languageLabel, systemImage: "globe")
                 .lineLimit(1)
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .font(.callout.weight(.semibold))
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 6)
+        .frame(maxWidth: 760)
     }
 
     @ViewBuilder
-    private var footerLeading: some View {
+    private var transcriptLabel: some View {
         HStack(spacing: 14) {
             if !state.live.decodeLive {
                 if advanced {
@@ -327,7 +349,7 @@ struct RecordingView: View {
                 .foregroundStyle(state.live.stats.droppedHops > 0 ? .orange : .secondary)
                 .popover(isPresented: $showStats, arrowEdge: .top) { statsPopover }
             } else {
-                Label("Live text", systemImage: "text.bubble")
+                Label("Live transcript", systemImage: "text.bubble")
             }
         }
     }
